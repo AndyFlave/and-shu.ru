@@ -2,6 +2,9 @@
   RewriteEngine On
   RewriteBase /
 
+  # Постоянный адрес карты жизни в разделе инструментов
+  RewriteRule ^timeline(?:/index\.html|/)?$ /tools/life-in-weeks [R=301,L]
+
   # Не трогаем существующие файлы и директории
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d

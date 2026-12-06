@@ -52,9 +52,9 @@
         <!-- Вход -->
         <div class="mt-8 flex justify-center sm:mt-10">
           <UButton
-            to="/timeline"
-            icon="i-lucide-history"
-            label="Открыть таймлайн"
+            to="/tools"
+            icon="i-lucide-layout-grid"
+            label="Открыть инструменты"
             color="primary"
             variant="solid"
             size="lg"

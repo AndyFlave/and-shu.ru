@@ -6,7 +6,12 @@
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://and-shu.ru/timeline</loc>
+    <loc>https://and-shu.ru/tools</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://and-shu.ru/tools/life-in-weeks</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>

@@ -8,7 +8,7 @@ export default defineNuxtConfig({
     preset: 'static',
     prerender: {
       crawlLinks: false,
-      routes: ['/', '/timeline', '/privacy'],
+      routes: ['/', '/tools', '/tools/life-in-weeks', '/timeline', '/privacy'],
     },
   },
 
@@ -24,7 +24,7 @@ export default defineNuxtConfig({
         {
           name: 'description',
           content:
-            'Личный сайт Андрея Шушунова — Senior Frontend Developer из Тбилиси. Таймлайн, интересы, инженерные подходы и продуктовые эксперименты.',
+            'Личный сайт Андрея Шушунова — Senior Frontend Developer из Тбилиси. Онлайн-инструменты, визуализации и продуктовые эксперименты.',
         },
         { property: 'og:title', content: 'Andrey Shushunov — Senior Frontend Developer' },
         {

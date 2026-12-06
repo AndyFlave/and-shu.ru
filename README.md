@@ -20,7 +20,9 @@ yarn typecheck    # vue-tsc
 
 ## Архитектура
 
-- **`pages/`** — `/` (главная), `/timeline`, `/privacy`.
+- **`pages/`** — `/` (главная), `/tools` (каталог инструментов),
+  `/tools/life-in-weeks` (жизнь в неделях), `/privacy`.
+- **`data/tools.ts`** — список инструментов с категориями для карточек каталога.
 - **`components/`** — `CookieBanner.vue`, `SpaceBackground.vue`, секции главной
   (`pages/index/components/`), `layout/Header.vue`, `layout/Footer.vue`.
 - **`composables/`** — `useCookieConsent` (управление согласием),
@@ -29,6 +31,11 @@ yarn typecheck    # vue-tsc
 - **`plugins/yandex-metrika.client.ts`** — Метрика, грузится лениво только
   после согласия cookie, SPA-трекинг через `router.afterEach`.
 - **`public/.htaccess`** — SPA fallback и кэширование.
+
+Старый адрес `/timeline` перенаправляется на `/tools/life-in-weeks` с кодом 301.
+На Apache правило выполняется до проверки существующих файлов; в Nuxt
+редирект обеспечивает middleware старой страницы. Query-параметры сохраняются.
+В статической сборке также создаётся HTML с переходом для других хостингов.
 
 Серверных рантайм-зависимостей нет: всё работает как статический сайт.
 

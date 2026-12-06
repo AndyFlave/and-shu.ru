@@ -44,10 +44,10 @@ const items = computed<NavigationMenuItem[]>(() => [
     active: route.path === '/',
   },
   {
-    label: 'Таймлайн',
-    to: '/timeline',
-    icon: 'i-lucide-history',
-    active: route.path.startsWith('/timeline'),
+    label: 'Инструменты',
+    to: '/tools',
+    icon: 'i-lucide-layout-grid',
+    active: route.path === '/tools' || route.path.startsWith('/tools/'),
   },
 ])
 

@@ -31,7 +31,7 @@ defineOptions({
 
 const items: NavigationMenuItem[] = [
   { label: 'Главная', to: '/' },
-  { label: 'Таймлайн', to: '/timeline' },
+  { label: 'Инструменты', to: '/tools' },
   { label: 'Политика конфиденциальности', to: '/privacy' },
 ]
 </script>
