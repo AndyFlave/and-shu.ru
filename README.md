@@ -15,13 +15,15 @@ yarn dev          # http://localhost:3000
 ```bash
 yarn generate     # статический билд в .output/public
 yarn preview      # локальный предпросмотр сборки
+yarn test         # тесты DNS и экспорта маршрутов (Node.js 22.18+)
 yarn typecheck    # vue-tsc
 ```
 
 ## Архитектура
 
 - **`pages/`** — `/` (главная), `/tools` (каталог инструментов),
-  `/tools/life-in-weeks` (жизнь в неделях), `/privacy`.
+  `/tools/life-in-weeks` (жизнь в неделях), `/tools/domain-routes/` (DNS-сводка
+  и экспорт маршрутов для Keenetic), `/privacy`.
 - **`data/tools.ts`** — список инструментов с категориями для карточек каталога.
 - **`components/`** — `CookieBanner.vue`, `SpaceBackground.vue`, секции главной
   (`pages/index/components/`), `layout/Header.vue`, `layout/Footer.vue`.
@@ -38,6 +40,8 @@ yarn typecheck    # vue-tsc
 В статической сборке также создаётся HTML с переходом для других хостингов.
 
 Серверных рантайм-зависимостей нет: всё работает как статический сайт.
+Инструмент маршрутов запрашивает Google Public DNS из браузера и формирует
+`.bat` локально из найденных публичных IPv4-адресов.
 
 ## Аналитика и cookie
 

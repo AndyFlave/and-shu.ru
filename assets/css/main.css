@@ -22,3 +22,16 @@
   --ui-container: var(--container-7xl);
   --ui-header-height: 4rem;
 }
+
+body.tools-theme {
+  --ui-bg: color-mix(in oklab, var(--ui-color-neutral-800), var(--ui-color-neutral-700));
+  --ui-bg-muted: var(--ui-color-neutral-800);
+  --ui-bg-elevated: var(--ui-color-neutral-700);
+  --ui-bg-accented: var(--ui-color-neutral-600);
+  --ui-border: var(--ui-color-neutral-600);
+  --ui-border-muted: var(--ui-color-neutral-600);
+  --ui-border-accented: color-mix(in oklab, var(--ui-color-neutral-500) 60%, var(--ui-color-neutral-400));
+  --ui-text-dimmed: var(--ui-color-neutral-400);
+  --ui-text-muted: var(--ui-color-neutral-300);
+  --ui-text-toned: var(--ui-color-neutral-200);
+}

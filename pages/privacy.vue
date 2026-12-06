@@ -145,6 +145,20 @@
           Передача данных по требованию государственных органов осуществляется
           в случаях и порядке, установленных действующим законодательством.
         </p>
+        <p class="text-sm text-toned">
+          При запуске проверки DNS в инструменте маршрутов браузер отправляет имена доменов
+          в Google Public DNS. Сервис получает IP-адрес, с которого отправлен запрос,
+          и обрабатывает запросы по своей политике конфиденциальности.
+          Файл маршрутов формируется в браузере.
+          <a
+            href="https://developers.google.com/speed/public-dns/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-primary underline-offset-2 hover:underline"
+          >
+            Конфиденциальность Google Public DNS
+          </a>.
+        </p>
       </section>
 
       <section class="space-y-2">

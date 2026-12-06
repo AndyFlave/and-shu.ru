@@ -1,5 +1,6 @@
 export const toolCategories = {
   visualization: 'Визуализация',
+  network: 'Сеть',
 } as const
 
 export const tools = [
@@ -11,5 +12,13 @@ export const tools = [
     icon: 'i-lucide-grid-2x2',
     description:
       'Карта прожитых и оставшихся недель по дате рождения.',
+  },
+  {
+    slug: 'domain-routes',
+    name: 'IP-адреса и маршруты домена',
+    path: '/tools/domain-routes/',
+    category: 'network',
+    icon: 'i-lucide-network',
+    description: 'DNS-сводка по домену и .bat со статическими маршрутами для Keenetic.',
   },
 ] as const

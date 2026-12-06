@@ -4,11 +4,18 @@ export default defineNuxtConfig({
   devtools: { enabled: true },
   modules: ['@nuxt/ui'],
 
+  $development: {
+    experimental: {
+      // Файловый кэш payload в dev конфликтует для /tools и вложенных маршрутов.
+      payloadExtraction: false,
+    },
+  },
+
   nitro: {
     preset: 'static',
     prerender: {
       crawlLinks: false,
-      routes: ['/', '/tools', '/tools/life-in-weeks', '/timeline', '/privacy'],
+      routes: ['/', '/tools', '/tools/life-in-weeks', '/tools/domain-routes', '/timeline', '/privacy'],
     },
   },
 
@@ -36,6 +43,7 @@ export default defineNuxtConfig({
         { property: 'og:url', content: 'https://and-shu.ru/' },
         { property: 'og:locale', content: 'ru_RU' },
         { name: 'theme-color', content: '#0a0a0a' },
+        { name: 'mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
         { name: 'apple-mobile-web-app-title', content: 'and-shu' },

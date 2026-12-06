@@ -61,7 +61,7 @@ const { siteUrl } = useRuntimeConfig().public
 const pageUrl = `${siteUrl}/tools`
 const title = `${catalogName} и мини-приложения — and-shu.ru`
 const description =
-  'Каталог онлайн-инструментов Андрея Шушунова. Карта «Жизнь в неделях» показывает прожитые и оставшиеся недели по дате рождения.'
+  'Онлайн-инструменты Андрея Шушунова: карта «Жизнь в неделях», поиск IP-адресов домена и экспорт маршрутов для Keenetic.'
 
 useSeoMeta({
   title,
