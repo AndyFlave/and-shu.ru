@@ -8,10 +8,10 @@ registerFighter({
   style: 'Невысокий и быстрый. Быстро начинает серии, держит среднюю дистанцию окриком и ставит портал на пути соперника.',
   specialName: 'В проходе стоять нельзя · Чёрный камень',
   specialPoses: ['stone', 'clipboard'],
-  speed: 309, airSpeed: 401, jump: 695, width: 22, height: 140, spark: '#ffe28f', throwStyle: 'redirect',
+  speed: 300, airSpeed: 401, jump: 695, width: 22, height: 140, spark: '#ffe28f', throwStyle: 'redirect',
   moves: buildNormals({
     highPunch: { startup: .072, reach: 91, height: 111, damage: 7 },
-    lowPunch: { startup: .065, damage: 6, reach: 81, height: 109 },
+    lowPunch: { startup: .074, damage: 6, reach: 81, height: 109 },
     highKick: { startup: .144, reach: 118, height: 101, damage: 11 },
     lowKick: { startup: .113, damage: 9, reach: 99, height: 24 },
     upper: { startup: .128, reach: 86, height: 96, damage: 16, launch: 386 },

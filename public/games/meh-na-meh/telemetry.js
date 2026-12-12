@@ -1,7 +1,7 @@
 'use strict';
 
 const combatReportVersion = 1;
-const combatRevision = '2026-12-13-katyukha-rage-fixed-range';
+const combatRevision = '2026-12-13-lyokha-walk-body-punch';
 const maxRecordedMatches = 40;
 const maxRoundContacts = 1000;
 const combatAttackLabels = {
