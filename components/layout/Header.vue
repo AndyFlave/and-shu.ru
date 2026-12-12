@@ -49,6 +49,12 @@ const items = computed<NavigationMenuItem[]>(() => [
     icon: 'i-lucide-layout-grid',
     active: route.path === '/tools' || route.path.startsWith('/tools/'),
   },
+  {
+    label: 'Игры',
+    to: '/games',
+    icon: 'i-lucide-gamepad-2',
+    active: route.path === '/games' || route.path.startsWith('/games/'),
+  },
 ])
 
 const onInstall = async () => {

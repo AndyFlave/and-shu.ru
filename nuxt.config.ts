@@ -15,7 +15,7 @@ export default defineNuxtConfig({
     preset: 'static',
     prerender: {
       crawlLinks: false,
-      routes: ['/', '/tools', '/tools/life-in-weeks', '/tools/domain-routes', '/timeline', '/privacy'],
+      routes: ['/', '/tools', '/tools/life-in-weeks', '/tools/domain-routes', '/games', '/timeline', '/privacy'],
     },
   },
 

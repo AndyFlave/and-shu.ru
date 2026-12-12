@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101513">
+  <title>Мех на мех — сямгинский файтинг</title>
+  <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATElEQVR4nGN8fbqSgRTARJJqBqppMA+eYR48AyuXCatqBgaGk2szsHKZKHWSOV7jGSi1wZyQ8QwU2WBOhPEM5NtApPEMDAyMgy/xAQDPAScFC0WWOQAAAABJRU5ErkJggg==">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="fighters.js"></script>
+  <script defer src="graphics.js"></script>
+  <script defer src="finishers.js"></script>
+  <script defer src="combat.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <main class="cabinet">
+    <header class="top">
+      <a class="wordmark" href="./index.html" aria-label="Мех на мех, главное меню"><span class="mark" aria-hidden="true">╱╱</span> МЕХ НА МЕХ</a>
+      <div class="utilities">
+        <button id="open-guide" type="button">Приёмы <span>View</span></button>
+        <button id="sound" type="button" aria-pressed="true">Звук <span>вкл</span></button>
+        <button id="fullscreen" type="button" aria-pressed="false">Во весь экран <span aria-hidden="true">⛶</span></button>
+      </div>
+    </header>
+
+    <section class="stage" aria-label="Арена">
+      <canvas id="arena" width="1100" height="510" aria-label="Игровое поле для двух бойцов"></canvas>
+      <div class="hud">
+        <div class="side first">
+          <div class="fighter-name"><span>1P</span><strong id="name1"></strong><small id="hp1"></small></div>
+          <div class="health" id="life1" role="meter" aria-label="Здоровье первого бойца" aria-valuemin="0" aria-valuemax="125" aria-valuenow="125"><i></i></div>
+          <div class="stamina" id="stamina1" role="meter" aria-label="Запас ускорения первого бойца" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
+          <div class="hud-status"><div class="wins" id="wins1" aria-label="Побед в раундах: 0"><i></i><i></i></div><b class="guard-indicator" id="guard1" hidden></b></div>
+        </div>
+        <div class="chronometer"><strong id="timer">60</strong><span id="round">Раунд 1</span></div>
+        <div class="side second">
+          <div class="fighter-name"><span>2P</span><strong id="name2"></strong><small id="hp2"></small></div>
+          <div class="health" id="life2" role="meter" aria-label="Здоровье второго бойца" aria-valuemin="0" aria-valuemax="125" aria-valuenow="125"><i></i></div>
+          <div class="stamina" id="stamina2" role="meter" aria-label="Запас ускорения второго бойца" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
+          <div class="hud-status"><div class="wins" id="wins2" aria-label="Побед в раундах: 0"><i></i><i></i></div><b class="guard-indicator" id="guard2" hidden></b></div>
+        </div>
+      </div>
+      <div class="cue" id="cue" hidden role="status"></div>
+      <div class="duel-lines" id="duel-lines" hidden></div>
+      <div class="opening" id="opening" aria-labelledby="opening-title">
+        <div class="opening-title">
+          <p>Сямгинский файтинг</p>
+          <h1 id="opening-title">МЕХ <em>НА</em> МЕХ</h1>
+        </div>
+        <button type="button" class="secondary" id="opening-skip">Пропустить <kbd>A</kbd></button>
+      </div>
+      <div class="veil" id="veil" inert>
+        <div class="card">
+          <p class="eyebrow" id="subtitle">Сямгинский файтинг</p>
+          <h1 id="title">МЕХ <em>НА</em> МЕХ</h1>
+          <p id="description">Двое на одном экране. Бой до двух побед.</p>
+          <button type="button" class="primary" id="action">Выбрать бойцов</button>
+          <button type="button" class="secondary" id="change-fighters" hidden>Сменить бойцов</button>
+          <div class="shortcut"><kbd class="xbox-key" data-button="A">A</kbd> Xbox <span> / </span><kbd>Enter</kbd></div>
+        </div>
+      </div>
+      <section class="roster" id="roster" aria-labelledby="roster-title" hidden>
+        <header class="roster-head">
+          <h2 id="roster-title">Выберите бойцов</h2>
+          <button type="button" class="secondary" id="roster-back"><span aria-hidden="true">←</span> Назад</button>
+        </header>
+        <div class="roster-body">
+          <article class="roster-player first" data-player="0">
+            <div class="roster-portrait"><img alt="" draggable="false"><span>1P</span></div>
+            <div class="roster-details"><h3></h3><p class="roster-lore"></p><p class="roster-special"></p></div>
+            <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор первого игрока">Готов</button>
+            <p class="roster-key"><kbd>Крестовина / WASD</kbd> выбор <kbd class="xbox-key" data-button="A">A</kbd> готов</p>
+          </article>
+          <div class="roster-center">
+            <div id="roster-tiles" class="roster-tiles" role="group" aria-label="Портреты бойцов"></div>
+            <button type="button" class="secondary" id="roster-arena" aria-describedby="roster-arena-hint">
+              <span>Арена</span> <strong id="roster-arena-name" aria-live="polite"></strong>
+            </button>
+            <button type="button" class="primary" id="roster-fight" disabled>Начать бой</button>
+            <p class="roster-key"><span id="roster-arena-hint"><kbd>LB</kbd> <kbd>RB</kbd> арена</span> <kbd>B</kbd> отмена <kbd>Menu</kbd> бой</p>
+          </div>
+          <article class="roster-player second" data-player="1">
+            <div class="roster-portrait"><img alt="" draggable="false"><span>2P</span></div>
+            <div class="roster-details"><h3></h3><p class="roster-lore"></p><p class="roster-special"></p></div>
+            <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор второго игрока">Готов</button>
+            <p class="roster-key"><kbd>Крестовина / стрелки</kbd> выбор <kbd class="xbox-key" data-button="A">A</kbd> готов</p>
+          </article>
+        </div>
+        <p id="roster-status" class="roster-status" role="status"></p>
+      </section>
+      <div class="finish-prompt" id="finish-prompt" hidden>
+        <strong id="finish-title" role="status"></strong>
+        <span id="finish-name"></span>
+        <div class="finish-inputs" id="finish-inputs">
+          <div class="finish-controls"><span>Xbox</span><div id="finish-pad" class="finish-keys"></div></div>
+          <div class="finish-controls"><span>Клавиатура</span><div id="finish-keyboard" class="finish-keys"></div></div>
+          <progress id="finish-clock" aria-label="Время на добивание"></progress>
+        </div>
+      </div>
+      <div class="round-wash" id="round-wash" aria-hidden="true"></div>
+      <div class="arena-label"><span aria-hidden="true"></span> <b id="arena-name"></b></div>
+      <p class="notice" id="notice" role="status" hidden></p>
+    </section>
+
+    <section class="controls" aria-label="Управление">
+      <div class="controls-player gamepads">
+        <h2>Xbox <span id="padStatus">0 / 2</span></h2>
+        <p><kbd>Крестовина / левый стик</kbd> Движение <kbd>↑</kbd> Прыжок</p>
+        <p><kbd class="xbox-key" data-button="X">X</kbd> Рука вверх <kbd class="xbox-key" data-button="A">A</kbd> Рука вниз <kbd class="xbox-key" data-button="Y">Y</kbd> Нога вверх <kbd class="xbox-key" data-button="B">B</kbd> Нога вниз</p>
+        <p class="block-help"><kbd>RT</kbd> Блок, удерживать правый курок <kbd>↓ + RT</kbd> Нижний блок</p>
+        <p><kbd>RB</kbd> Бег <kbd>LB</kbd> Отскок <kbd>LT</kbd> Бросок</p>
+        <p><kbd>Menu</kbd> Пауза <kbd>View</kbd> Приёмы</p>
+      </div>
+      <div class="controls-player first">
+        <h2><span>1P</span> Клавиатура</h2>
+        <p><kbd>W A S D</kbd> Движение</p>
+        <p><kbd>J</kbd> ВК <kbd>K</kbd> НК <kbd>L</kbd> ВП <kbd>U</kbd> НП <kbd>I</kbd> Блок</p>
+        <p><kbd>E</kbd> Бег <kbd>Q</kbd> Отскок <kbd>O</kbd> Бросок</p>
+      </div>
+      <div class="controls-player second">
+        <h2><span>2P</span> Клавиатура</h2>
+        <p><kbd>↑ ← ↓ →</kbd> Движение</p>
+        <p><kbd>Num 1</kbd> ВК <kbd>2</kbd> НК <kbd>3</kbd> ВП <kbd>4</kbd> НП <kbd>0</kbd> Блок</p>
+        <p><kbd>Num +</kbd> Бег <kbd>Num -</kbd> Отскок <kbd>Num Enter</kbd> Бросок</p>
+      </div>
+    </section>
+    <footer><span><kbd>↓, ↑</kbd> Восходящий хук <kbd>Назад + B</kbd> Подножка <kbd>↑ + ← / →</kbd> Сальто</span><span>Клавиатура <kbd>F2</kbd> Приёмы <kbd>Esc</kbd> Пауза</span></footer>
+  </main>
+  <dialog id="move-guide" aria-labelledby="guide-title">
+    <div class="guide-head">
+      <h2 id="guide-title">Приёмы бойцов</h2>
+      <button type="button" class="secondary" id="close-guide" autofocus>Закрыть</button>
+    </div>
+    <div class="guide-tabs" id="guide-tabs" role="group" aria-label="Выбрать бойца"></div>
+    <div class="guide-tabs guide-sections" id="guide-sections" role="group" aria-label="Разделы приёмов"></div>
+    <div class="guide-legend" id="guide-legend"></div>
+    <p class="guide-instructions"><kbd>← / →</kbd> Боец <kbd>LB / RB</kbd> Раздел <kbd>B</kbd> Закрыть. «Вперёд» — к сопернику. В серии вводите следующий удар у момента попадания.</p>
+    <p class="guide-instructions"><kbd>RT</kbd> Блок стоя <kbd>↓ + RT</kbd> Блок в приседе <kbd>↓, ↑</kbd> Восходящий хук <kbd>Назад + B</kbd> Подножка. Встаньте в блок до первого попадания, чтобы сорвать серию.</p>
+    <div class="guide-content" id="guide-content"></div>
+  </dialog>
+</body>
+</html>

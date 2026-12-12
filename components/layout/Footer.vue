@@ -32,6 +32,7 @@ defineOptions({
 const items: NavigationMenuItem[] = [
   { label: 'Главная', to: '/' },
   { label: 'Инструменты', to: '/tools' },
+  { label: 'Игры', to: '/games' },
   { label: 'Политика конфиденциальности', to: '/privacy' },
 ]
 </script>
