@@ -8,8 +8,16 @@
   <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATElEQVR4nGN8fbqSgRTARJJqBqppMA+eYR48AyuXCatqBgaGk2szsHKZKHWSOV7jGSi1wZyQ8QwU2WBOhPEM5NtApPEMDAyMgy/xAQDPAScFC0WWOQAAAABJRU5ErkJggg==">
   <link rel="stylesheet" href="style.css">
   <script defer src="fighters.js"></script>
+  <script defer src="fighters/nikitos.js"></script>
+  <script defer src="fighters/shushun.js"></script>
+  <script defer src="fighters/katyukha.js"></script>
+  <script defer src="fighters/tanya.js"></script>
+  <script defer src="fighters/lyokha.js"></script>
+  <script defer src="fighters/sanya.js"></script>
   <script defer src="graphics.js"></script>
+  <script defer src="silhouette.js"></script>
   <script defer src="finishers.js"></script>
+  <script defer src="telemetry.js"></script>
   <script defer src="combat.js"></script>
   <script defer src="game.js"></script>
 </head>
@@ -21,15 +29,15 @@
         <div class="side first">
           <div class="fighter-name"><span>1P</span><strong id="name1"></strong><small id="hp1"></small></div>
           <div class="health" id="life1" role="meter" aria-label="Здоровье первого бойца" aria-valuemin="0" aria-valuemax="125" aria-valuenow="125"><i></i></div>
-          <div class="stamina" id="stamina1" role="meter" aria-label="Запас ускорения первого бойца" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
-          <div class="hud-status"><div class="wins" id="wins1" aria-label="Побед в раундах: 0"><i></i><i></i></div><b class="guard-indicator" id="guard1" hidden></b></div>
+          <div class="stamina" id="stamina1" role="meter" aria-label="Энергия первого бойца" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
+          <div class="hud-status"><div class="wins" id="wins1" aria-label="Побед в раундах: 0"><i></i><i></i></div><div class="fighter-status"><b class="guard-indicator" id="guard1" hidden></b><b class="fatigue-indicator" id="fatigue1" hidden>Усталость</b><b class="perk-indicator" id="perk1" hidden></b></div></div>
         </div>
-        <div class="chronometer"><strong id="timer">60</strong><span id="round">Раунд 1</span></div>
+        <div class="chronometer"><strong id="timer">90</strong><span id="round">Раунд 1</span></div>
         <div class="side second">
           <div class="fighter-name"><span>2P</span><strong id="name2"></strong><small id="hp2"></small></div>
           <div class="health" id="life2" role="meter" aria-label="Здоровье второго бойца" aria-valuemin="0" aria-valuemax="125" aria-valuenow="125"><i></i></div>
-          <div class="stamina" id="stamina2" role="meter" aria-label="Запас ускорения второго бойца" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
-          <div class="hud-status"><div class="wins" id="wins2" aria-label="Побед в раундах: 0"><i></i><i></i></div><b class="guard-indicator" id="guard2" hidden></b></div>
+          <div class="stamina" id="stamina2" role="meter" aria-label="Энергия второго бойца" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
+          <div class="hud-status"><div class="wins" id="wins2" aria-label="Побед в раундах: 0"><i></i><i></i></div><div class="fighter-status"><b class="guard-indicator" id="guard2" hidden></b><b class="fatigue-indicator" id="fatigue2" hidden>Усталость</b><b class="perk-indicator" id="perk2" hidden></b></div></div>
         </div>
       </div>
       <div class="cue" id="cue" hidden role="status"></div>
@@ -91,6 +99,15 @@
       </div>
       <div class="round-wash" id="round-wash" aria-hidden="true"></div>
       <div class="arena-label"><span aria-hidden="true"></span> <b id="arena-name"></b></div>
+      <p class="collision-legend" id="collision-legend" hidden>
+        <span>Голубая зона — цель</span>
+        <span>Красная — активный удар</span>
+        <span>Пунктир — зона сейчас выключена</span>
+      </p>
+      <div class="combat-metrics" id="combat-metrics" aria-label="Замеры текущего раунда" hidden>
+        <section class="first"><strong>1P</strong><p data-metric="damage"></p><p data-metric="action"></p><p data-metric="combo"></p><p data-metric="control"></p><p data-metric="input"></p></section>
+        <section class="second"><strong>2P</strong><p data-metric="damage"></p><p data-metric="action"></p><p data-metric="combo"></p><p data-metric="control"></p><p data-metric="input"></p></section>
+      </div>
       <button class="secondary settings-trigger" id="open-settings" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">
         Настройки <kbd class="xbox-key" data-button="Y" hidden>Y</kbd>
       </button>
@@ -106,46 +123,62 @@
       <button class="secondary" id="fullscreen" type="button" aria-pressed="false" autofocus>Во весь экран</button>
       <button class="secondary" id="sound" type="button" aria-pressed="true">Звук <span>вкл</span></button>
       <button class="secondary" id="open-guide" type="button" aria-haspopup="dialog" aria-controls="move-guide">Приёмы <kbd>View / F2</kbd></button>
+      <button class="secondary" id="open-controls" type="button" aria-haspopup="dialog" aria-controls="move-guide">Управление</button>
+      <button class="secondary" id="collision-boxes" type="button" aria-pressed="false">Зоны попаданий <kbd>F3</kbd></button>
       <button class="secondary" id="main-menu" type="button">Главное меню</button>
     </div>
     <p class="settings-status" id="display-status" role="status"></p>
-    <section class="controls" aria-label="Управление">
-      <div class="controls-player gamepads">
-        <h3>Xbox <span id="padStatus">0 / 2</span></h3>
-        <p><kbd>Крестовина / левый стик</kbd> Движение <kbd>↑</kbd> Прыжок</p>
-        <p><kbd class="xbox-key" data-button="X">X</kbd> Рука вверх <kbd class="xbox-key" data-button="A">A</kbd> Рука вниз <kbd class="xbox-key" data-button="Y">Y</kbd> Нога вверх <kbd class="xbox-key" data-button="B">B</kbd> Нога вниз</p>
-        <p class="block-help"><kbd>RT</kbd> Блок, удерживать правый курок <kbd>↓ + RT</kbd> Нижний блок</p>
-        <p><kbd>RB</kbd> Бег <kbd>LB</kbd> Отскок <kbd>LT</kbd> Бросок</p>
-        <p><kbd>Menu</kbd> Пауза <kbd>View</kbd> Приёмы</p>
-        <p><kbd>↑ / ↓</kbd> Пункт меню <kbd class="xbox-key" data-button="A">A</kbd> Выбрать <kbd class="xbox-key" data-button="B">B</kbd> Закрыть</p>
+    <section class="round-settings" aria-labelledby="round-settings-title">
+      <h3 id="round-settings-title">Правила боя</h3>
+      <div class="round-durations" role="group" aria-labelledby="round-duration-label">
+        <span id="round-duration-label">Время раунда</span>
+        <button class="secondary" type="button" data-seconds="30" aria-pressed="false">30 с</button>
+        <button class="secondary" type="button" data-seconds="60" aria-pressed="false">60 с</button>
+        <button class="secondary" type="button" data-seconds="90" aria-pressed="true">90 с</button>
+        <button class="secondary" type="button" data-seconds="120" aria-pressed="false">2 мин</button>
+        <button class="secondary" type="button" data-seconds="150" aria-pressed="false">2 мин 30 с</button>
+        <button class="secondary" type="button" data-seconds="180" aria-pressed="false">3 мин</button>
+        <button class="secondary" type="button" data-seconds="" aria-pressed="false">Без таймера</button>
       </div>
-      <div class="controls-player first">
-        <h3><span>1P</span> Клавиатура</h3>
-        <p><kbd>W A S D</kbd> Движение</p>
-        <p><kbd>J</kbd> ВК <kbd>K</kbd> НК <kbd>L</kbd> ВП <kbd>U</kbd> НП <kbd>I</kbd> Блок</p>
-        <p><kbd>E</kbd> Бег <kbd>Q</kbd> Отскок <kbd>O</kbd> Бросок</p>
-      </div>
-      <div class="controls-player second">
-        <h3><span>2P</span> Клавиатура</h3>
-        <p><kbd>↑ ← ↓ →</kbd> Движение</p>
-        <p><kbd>Num 1</kbd> ВК <kbd>2</kbd> НК <kbd>3</kbd> ВП <kbd>4</kbd> НП <kbd>0</kbd> Блок</p>
-        <p><kbd>Num +</kbd> Бег <kbd>Num -</kbd> Отскок <kbd>Num Enter</kbd> Бросок</p>
-      </div>
+      <button class="secondary" id="infinite-health" type="button" aria-pressed="false">Бесконечное HP у обоих <span>выкл</span></button>
     </section>
-    <p class="guide-instructions"><kbd>↓, ↑</kbd> Восходящий хук <kbd>Назад + B</kbd> Подножка <kbd>↑ + ← / →</kbd> Сальто</p>
-    <p class="guide-instructions"><kbd>F2</kbd> Приёмы <kbd>Esc</kbd> Пауза</p>
+    <section class="round-settings" aria-labelledby="combat-debug-title">
+      <h3 id="combat-debug-title">Замеры боя</h3>
+      <div class="settings-actions">
+        <button class="secondary" id="record-combat" type="button" aria-pressed="false">Запись боя <kbd>F4</kbd></button>
+        <button class="secondary" type="button" data-combat-metric="damage" aria-pressed="true">Урон и серии</button>
+        <button class="secondary" type="button" data-combat-metric="control" aria-pressed="true">Контроль</button>
+        <button class="secondary" type="button" data-combat-metric="input" aria-pressed="false">Буфер ввода</button>
+        <button class="secondary" id="export-combat" type="button" disabled>Скачать JSON</button>
+      </div>
+      <p class="settings-status" id="combat-report-status">Включите запись перед боем для полного отчёта. Замеры доступны до обновления страницы.</p>
+    </section>
   </dialog>
   <dialog class="game-dialog" id="move-guide" aria-labelledby="guide-title">
-    <div class="guide-head">
-      <h2 id="guide-title">Приёмы бойцов</h2>
-      <button type="button" class="secondary" id="close-guide" autofocus>Закрыть</button>
+    <div class="guide-toolbar">
+      <div class="guide-head">
+        <h2 id="guide-title">Приёмы бойцов</h2>
+        <button type="button" class="secondary" id="close-guide" autofocus>Закрыть</button>
+      </div>
+      <div class="guide-layout-row">
+        <div class="guide-layouts" id="guide-layouts" role="group" aria-label="Раскладка команд">
+          <button type="button" class="secondary" aria-pressed="true">Xbox</button>
+          <button type="button" class="secondary" aria-pressed="false">Клавиатура 1P</button>
+          <button type="button" class="secondary" aria-pressed="false">Клавиатура 2P</button>
+        </div>
+        <button type="button" class="secondary" id="guide-compact" aria-pressed="false" title="На Xbox — Y" hidden>Без NumPad</button>
+        <span class="guide-layout-shortcut" title="Сменить раскладку на Xbox"><kbd>LT</kbd> <kbd>RT</kbd></span>
+      </div>
     </div>
+    <div class="guide-tabs guide-sections" id="guide-sections" role="group" aria-label="Разделы справочника"></div>
     <div class="guide-tabs" id="guide-tabs" role="group" aria-label="Выбрать бойца"></div>
-    <div class="guide-tabs guide-sections" id="guide-sections" role="group" aria-label="Разделы приёмов"></div>
-    <div class="guide-legend" id="guide-legend"></div>
-    <p class="guide-instructions"><kbd>← / →</kbd> Боец <kbd>LB / RB</kbd> Раздел <kbd>B</kbd> Закрыть. «Вперёд» — к сопернику. В серии вводите следующий удар у момента попадания.</p>
-    <p class="guide-instructions"><kbd>RT</kbd> Блок стоя <kbd>↓ + RT</kbd> Блок в приседе <kbd>↓, ↑</kbd> Восходящий хук <kbd>Назад + B</kbd> Подножка. Встаньте в блок до первого попадания, чтобы сорвать серию.</p>
+    <p class="guide-instructions guide-direction" id="guide-direction"></p>
+    <p class="guide-instructions guide-energy" id="guide-energy" hidden></p>
+    <p class="guide-instructions guide-pad-status" id="guide-pad-status" hidden>Подключено геймпадов <span id="padStatus">0 / 2</span></p>
+    <p class="guide-instructions guide-controls-hint"><kbd>+</kbd> Нажмите вместе <kbd>›</kbd> Нажмите по очереди</p>
+    <div class="guide-controls" id="guide-controls" hidden></div>
     <div class="guide-content" id="guide-content"></div>
+    <p class="guide-instructions guide-navigation">На Xbox <span class="guide-fighter-nav"><kbd>← / →</kbd> Боец</span> <span><kbd>LB / RB</kbd> Раздел</span></p>
   </dialog>
 </body>
 </html>

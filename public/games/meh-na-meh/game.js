@@ -7,7 +7,7 @@ const arenaMargin = 44;
 const arenaBounds = { left: 0, right: baseArenaWidth };
 const stageBounds = { left: arenaMargin, right: baseArenaWidth - arenaMargin };
 const floor = 422;
-const roundLength = 60;
+const defaultRoundLength = 90;
 const roundTarget = 2;
 const maxHealth = 125;
 const openingDuration = 3.25;
@@ -25,6 +25,16 @@ const keymap = [
     highKick: ['Numpad3', 'Slash'], lowKick: ['Numpad4', 'Semicolon'], block: ['Numpad0', 'ShiftRight'],
     run: ['NumpadAdd', 'BracketRight'], backstep: ['NumpadSubtract', 'BracketLeft'], throw: ['NumpadEnter', 'Quote'] }
 ];
+const namedKeys = {
+  ArrowLeft: '←', ArrowRight: '→', ArrowDown: '↓', ArrowUp: '↑', ShiftRight: 'Правый Shift',
+  Comma: ',', Period: '.', Slash: '/', Semicolon: ';', BracketLeft: '[', BracketRight: ']', Quote: "'",
+  NumpadAdd: 'Num +', NumpadSubtract: 'Num −'
+};
+const keyboardKeyLabel = code => namedKeys[code] ?? code.replace(/^Key/, '').replace(/^Numpad/, 'Num ');
+const keyboardBindingLabel = (codes, compact) => keyboardKeyLabel(compact ? codes[1] ?? codes[0] : codes[0]);
+const padDirectionLabels = { left: '←', right: '→', down: '↓', jump: '↑', forward: 'Вперёд', back: 'Назад' };
+const padCombatButtons = { block: 'rt', run: 'rb', backstep: 'lb', throw: 'lt' };
+const menuBindings = { pause: ['Esc', 'Menu'], moves: ['F2', 'View'] };
 const gameKeys = new Set([...keymap.flatMap(map => Object.values(map).flat()), 'Enter', 'Escape']);
 const heldKeys = new Set();
 const tappedKeys = new Set();
@@ -41,8 +51,19 @@ const view = {
   names: [element('name1'), element('name2')], lines: element('duel-lines'),
   life: [element('life1'), element('life2')], wins: [element('wins1'), element('wins2')],
   hp: [element('hp1'), element('hp2')], stamina: [element('stamina1'), element('stamina2')],
-  guarding: [element('guard1'), element('guard2')]
+  guarding: [element('guard1'), element('guard2')], fatigue: [element('fatigue1'), element('fatigue2')],
+  perks: [element('perk1'), element('perk2')]
 };
+const collisionBoxes = element('collision-boxes');
+const collisionLegend = element('collision-legend');
+const metricsView = {
+  panel: element('combat-metrics'), record: element('record-combat'), export: element('export-combat'),
+  status: element('combat-report-status'), options: [...document.querySelectorAll('[data-combat-metric]')],
+  sides: [...element('combat-metrics').children].map(card => Object.fromEntries(
+    [...card.querySelectorAll('[data-metric]')].map(row => [row.dataset.metric, row])))
+};
+const visibleMetrics = new Set(['damage', 'control']);
+let lastMetricsRefresh = -Infinity;
 const finishView = {
   panel: element('finish-prompt'), title: element('finish-title'), name: element('finish-name'),
   inputs: element('finish-inputs'), pad: element('finish-pad'), keys: element('finish-keyboard'), clock: element('finish-clock')
@@ -52,18 +73,48 @@ const rosterView = {
   arena: element('roster-arena'), arenaName: element('roster-arena-name'),
   fight: element('roster-fight'), back: element('roster-back'), change: element('change-fighters'), status: element('roster-status')
 };
+const guidePreferenceKey = 'meh-na-meh.guide';
 const guide = {
   dialog: element('move-guide'), open: element('open-guide'), close: element('close-guide'),
-  tabs: element('guide-tabs'), legend: element('guide-legend'), content: element('guide-content'),
-  sections: element('guide-sections'), slot: 0, section: 0
+  title: element('guide-title'), tabs: element('guide-tabs'), controls: element('guide-controls'),
+  padStatus: element('guide-pad-status'), content: element('guide-content'),
+  sections: element('guide-sections'), layouts: [...element('guide-layouts').children],
+  compactToggle: element('guide-compact'), direction: element('guide-direction'), energy: element('guide-energy'),
+  slot: 0, section: 0, settingsBack: false, ...readGuidePreferences()
 };
 const settings = {
   dialog: element('settings-dialog'), open: element('open-settings'), close: element('close-settings'),
-  mainMenu: element('main-menu'), status: element('display-status'), shortcut: element('open-settings').querySelector('kbd')
+  mainMenu: element('main-menu'), status: element('display-status'), shortcut: element('open-settings').querySelector('kbd'),
+  controls: element('open-controls'),
+  roundTimes: [...document.querySelectorAll('.round-durations button')], infiniteHealth: element('infinite-health')
 };
 const settingsOptions = [...settings.dialog.querySelectorAll('button')];
+const roundTimeOptions = new Map(settings.roundTimes.map(button =>
+  [button, button.dataset.seconds === '' ? null : Number(button.dataset.seconds)]));
+const roundRulesKey = 'meh-na-meh.round-rules';
+let roundRules = readRoundRules();
 const mainMenuTitle = [...view.title.childNodes];
-const guideCategories = ['Особые', '2 удара', '3–4 удара', '5 ударов'];
+const guideCategories = ['Особые', '2 удара', '3–4 удара', '5 ударов', 'Управление'];
+const controlsSection = guideCategories.length - 1;
+const controlGroups = [
+  ['Движение', [
+    ['Шаг влево', ['left']], ['Шаг вправо', ['right']], ['Прыжок', ['jump']], ['Приседание', ['down']],
+    ['Бег к сопернику', ['forward', 'run'], '+'], ['Сальто влево', ['left', 'jump'], '+'], ['Сальто вправо', ['right', 'jump'], '+']
+  ]],
+  ['Атака', [
+    ...attackButtons.map(({id, name}) => [name, [id]]),
+    ['Апперкот с приседа', ['down', 'highPunch'], '+'], ['Короткий прямой с приседа', ['down', 'lowPunch'], '+'],
+    ['Удар коленом с приседа', ['down', 'highKick'], '+'], ['Подсечка с приседа', ['down', 'lowKick'], '+'],
+    ['Подножка', ['back', 'lowKick'], '+']
+  ]],
+  ['Защита и захват', [
+    ['Блок стоя', ['block'], '›', 'Удерживать'], ['Блок в приседе', ['down', 'block'], '+', 'Удерживать'],
+    ['Отскок назад', ['backstep']], ['Бросок вблизи', ['throw']]
+  ]],
+  ['Меню во время боя', [
+    ['Пауза', ['pause']], ['Справочник приёмов', ['moves']]
+  ]]
+];
 const selectionTrack = new Audio('assets/vybor-boytsov.wav');
 selectionTrack.loop = true;
 selectionTrack.volume = .43;
@@ -90,7 +141,7 @@ let rosterFocus = 0;
 let revived = [false, false];
 let wins = [0, 0];
 let roundNumber = 1;
-let remaining = roundLength;
+let remaining = roundRules.seconds ?? Infinity;
 let countdown = 0;
 let roundResult = null;
 let finale = null;
@@ -105,6 +156,7 @@ let lastHud = '';
 let audio;
 let muted = false;
 let needsSoundGesture = false;
+let showCollisionBoxes = false;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const inArena = x => x >= arenaBounds.left && x <= arenaBounds.right;
@@ -120,6 +172,7 @@ function resizeArena({ width, height }) {
   if (arenaWidth === canvas.width) return;
 
   canvas.width = arenaWidth;
+  battleTelemetry.resize(arenaWidth);
   arenaBounds.left = (baseArenaWidth - arenaWidth) / 2;
   arenaBounds.right = arenaBounds.left + arenaWidth;
   stageBounds.left = arenaBounds.left + arenaMargin;
@@ -136,18 +189,22 @@ function resizeArena({ width, height }) {
 function resetArena() {
   fighters = lineup.map((slot, index) => ({
     model: fighterRoster[slot], index, hp: maxHealth, x: baseArenaWidth * (index ? .72 : .28), y: floor, face: index ? -1 : 1,
+    invulnerable: roundRules.invulnerable,
     vy: 0, airX: 0, airTime: 0, airSpent: false, roll: 0, jumpUntil: 0, jumpDirection: 0,
     takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
     knock: 0, stun: 0, flash: 0, stride: 0,
     crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
     stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
-    backstepUntil: 0, backstep: 0, throwUntil: 0, escapeUntil: 0, pressure: null
+    rageMove: fighterRoster[slot].abilities.find(ability => ability.move.spawn === 'rage')?.move,
+    rageCharge: 0, rageUntil: 0, anchorBind: null,
+    backstepUntil: 0, backstep: 0, throwUntil: 0, escapeUntil: 0, breakoutPending: false, pressure: null
   }));
   projectiles = [];
   hazards = [];
   effects = [];
+  activeThrow = null;
   combatTime = 0;
-  remaining = roundLength;
+  remaining = roundRules.seconds ?? Infinity;
   hitStop = 0;
   fightCue = 0;
   lineTime = 0;
@@ -157,24 +214,44 @@ function resetArena() {
   updateHud();
 }
 
+function fighterPerk(fighter) {
+  if (fighter.anchorBind) return fighter.anchorBind.pull > 0 ? 'Пойман нитями' : 'Гипноз';
+  if (!fighter.rageMove) return '';
+  if (rageActive(fighter)) return 'Ярость · ' + (fighter.rageUntil - combatTime).toFixed(1).replace('.', ',') +
+    ' с · ' + (fighter.rageMove.headbutt ? 'блок → головой' : 'без блока');
+  const { damageThreshold } = fighter.rageMove;
+  return fighter.rageCharge >= damageThreshold ? 'Ярость готова' : 'Ярость ' + fighter.rageCharge + ' / ' + damageThreshold;
+}
+
 function updateHud() {
-  const timer = Math.ceil(remaining);
-  const snapshot = [timer, roundNumber, ...wins, ...fighters.flatMap(fighter => [
-    fighter.hp, Math.round(fighter.stamina), fighter.guard ? (fighter.crouch ? 2 : 1) : 0
+  const timer = remaining === Infinity ? '∞' : Math.ceil(remaining);
+  const perks = fighters.map(fighterPerk);
+  const snapshot = [timer, roundNumber, ...wins, ...fighters.flatMap((fighter, index) => [
+    fighter.hp, fighter.invulnerable, Math.round(fighter.stamina), fighter.exhausted, fighter.guard ? (fighter.crouch ? 2 : 1) : 0, perks[index]
   ])].join(' ');
   if (snapshot === lastHud) return;
   lastHud = snapshot;
   view.timer.textContent = timer;
+  if (timer === '∞') view.timer.setAttribute('aria-label', 'Без ограничения времени');
+  else view.timer.removeAttribute('aria-label');
   view.round.textContent = 'Раунд ' + roundNumber;
   for (const [index, fighter] of fighters.entries()) {
     view.names[index].textContent = fighter.model.name;
-    view.life[index].style.setProperty('--life', fighter.hp / maxHealth);
-    view.life[index].setAttribute('aria-valuenow', fighter.hp);
-    view.hp[index].textContent = fighter.hp + ' / ' + maxHealth;
+    const hp = fighter.invulnerable ? maxHealth : fighter.hp;
+    view.life[index].style.setProperty('--life', hp / maxHealth);
+    view.life[index].setAttribute('aria-valuenow', hp);
+    if (fighter.invulnerable) view.life[index].setAttribute('aria-valuetext', 'Бесконечное здоровье');
+    else view.life[index].removeAttribute('aria-valuetext');
+    view.hp[index].textContent = fighter.invulnerable ? '∞ HP' : hp + ' / ' + maxHealth;
     view.stamina[index].style.setProperty('--stamina', fighter.stamina / mobilityMax);
     view.stamina[index].setAttribute('aria-valuenow', Math.round(fighter.stamina));
+    view.stamina[index].toggleAttribute('data-exhausted', fighter.exhausted);
+    view.fatigue[index].hidden = !fighter.exhausted;
     view.guarding[index].hidden = !fighter.guard;
     view.guarding[index].textContent = fighter.crouch ? 'Нижний блок' : 'Блок';
+    view.perks[index].hidden = !perks[index];
+    view.perks[index].textContent = perks[index];
+    view.perks[index].classList.toggle('empowered', rageActive(fighter) || Boolean(fighter.anchorBind));
     view.wins[index].setAttribute('aria-label', 'Побед в раундах: ' + wins[index]);
     Array.from(view.wins[index].children).forEach((pip, slot) => pip.classList.toggle('won', slot < wins[index]));
   }
@@ -207,6 +284,7 @@ function showLines(entries, duration) {
 
 function startRound() {
   resetArena();
+  battleTelemetry.beginRound(roundNumber, fighters, roundRules, true, canvas.width);
   finale = null;
   finishView.panel.hidden = true;
   roundResult = null;
@@ -235,20 +313,27 @@ function startMatch() {
     arenaTrack.volume = 0;
   }
   resetMatch();
+  beginCombatRecording(true);
   startRound();
 }
 
 function endRound() {
   view.lines.hidden = true;
   const [first, second] = fighters;
-  const winner = first.hp === second.hp ? null : first.hp > second.hp ? first : second;
+  const draw = first.hp === second.hp || (first.invulnerable && second.invulnerable);
+  const winner = draw ? null : first.hp > second.hp ? first : second;
   if (winner) wins[winner.index]++;
   const champion = winner && wins[winner.index] === roundTarget;
   for (const fighter of fighters) {
+    if (fighter.strike) battleTelemetry.finishSeries(fighter.strike, fighter.index);
     fighter.strike = null;
+    fighter.anchorBind = null;
+    fighter.rageUntil = 0;
     fighter.guard = false;
     fighter.walking = false;
   }
+  battleTelemetry.finishRound(fighters, remaining ? 'knockout' : 'timeout', winner?.index ?? null);
+  if (champion) battleTelemetry.finishMatch('completed', winner.index);
   updateHud();
   if (champion && remaining > 0 && !fighters[1 - winner.index].hp) {
     startFinishWindow(winner);
@@ -312,18 +397,9 @@ function renderFinishKeys(fighter) {
   for (const command of finale.script.input) {
     const attack = attackButtons.find(button => button.id === command);
     const direction = command === 'forward' ? forward : command === 'back' ? back : 'down';
-    const pad = document.createElement('kbd');
-    pad.textContent = attack?.padLabel ?? { left: '←', right: '→', down: '↓' }[direction];
-    if (attack) {
-      pad.className = 'xbox-key';
-      pad.dataset.button = attack.padLabel;
-    }
-    const keyboard = document.createElement('kbd');
-    const code = keymap[fighter.index][attack?.id ?? direction][0];
-    keyboard.textContent = ({ ArrowLeft: '←', ArrowRight: '→', ArrowDown: '↓' })[code] ??
-      code.replace('Key', '').replace('Numpad', 'Num ');
-    finishView.pad.append(pad);
-    finishView.keys.append(keyboard);
+    const codes = keymap[fighter.index][attack?.id ?? direction];
+    finishView.pad.append(keyBadge(attack?.padLabel ?? padDirectionLabels[direction], Boolean(attack)));
+    finishView.keys.append(keyBadge(keyboardBindingLabel(codes, fighter.index === 1 && guide.compact)));
   }
 }
 
@@ -420,6 +496,7 @@ function togglePause() {
   if (!activeFight()) return;
   paused = !paused;
   if (paused) {
+    clearGameKeys();
     view.cue.hidden = true;
     view.lines.hidden = true;
     overlay('Бой на паузе', 'Передышка', 'Раунд ' + roundNumber, 'Продолжить');
@@ -453,6 +530,7 @@ function dismissOpening() {
 
 function returnToMainMenu() {
   settings.dialog.close();
+  stopCombatRecording();
   clearGameKeys();
   dismissOpening();
   screen = 'menu';
@@ -571,7 +649,101 @@ function renderRoster() {
 
 const portraitPath = model => 'assets/' + (model.art ?? model.id) + '-portrait.webp';
 
+function readGuidePreferences() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(guidePreferenceKey)) ?? {};
+    return { layout: [1, 2].includes(saved.layout) ? saved.layout : 0, compact: saved.compact === true };
+  } catch {
+    return { layout: 0, compact: false };
+  }
+}
+
+function updateGuideLayout(layout, compact = guide.compact) {
+  if (layout === guide.layout && compact === guide.compact) return;
+  guide.layout = layout;
+  guide.compact = compact;
+  try {
+    localStorage.setItem(guidePreferenceKey, JSON.stringify({ layout, compact }));
+  } catch {
+    // The selection still works for the open page.
+  }
+  renderGuide(guide.slot, guide.section, false);
+}
+
+function keyBadge(label, xboxFace = false) {
+  const key = document.createElement('kbd');
+  key.textContent = label;
+  if (xboxFace) {
+    key.className = 'xbox-key';
+    key.dataset.button = label;
+  }
+  return key;
+}
+
+function guideKeys(input, layout, separator = '›') {
+  const sequence = document.createElement('span');
+  sequence.className = 'guide-input';
+  input.forEach((inputCommand, index) => {
+    const command = inputCommand === 'headbutt' ? 'block' : inputCommand;
+    if (index) {
+      const join = document.createElement('span');
+      join.className = 'guide-separator';
+      join.textContent = separator;
+      sequence.append(join);
+    }
+    if (menuBindings[command]) {
+      sequence.append(keyBadge(menuBindings[command][layout.keyboard ? 0 : 1]));
+    } else if (layout.keyboard) {
+      const action = command === 'forward' ? layout.forward : command === 'back' ? layout.back : command;
+      sequence.append(keyBadge(keyboardBindingLabel(layout.keyboard[action], layout.compact)));
+    } else {
+      const attack = attackButtons.find(button => button.id === command);
+      const label = attack?.padLabel ?? padDirectionLabels[command] ?? padCombatButtons[command].toUpperCase();
+      sequence.append(keyBadge(label, Boolean(attack)));
+    }
+  });
+  return sequence;
+}
+
+function renderGuideControls(layout) {
+  guide.controls.replaceChildren(...controlGroups.map(([heading, rows]) => {
+    const section = document.createElement('section');
+    const title = document.createElement('h3');
+    title.textContent = heading;
+    const list = document.createElement('dl');
+    for (const [label, commands, separator, note] of rows) {
+      const row = document.createElement('div');
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const keys = document.createElement('dd');
+      keys.append(guideKeys(commands, layout, separator));
+      if (note) {
+        const hint = document.createElement('small');
+        hint.textContent = note;
+        keys.append(hint);
+      }
+      row.append(term, keys);
+      list.append(row);
+    }
+    section.append(title, list);
+    return section;
+  }));
+}
+
+function renderGuideDirection(layout, showingControls) {
+  if (layout.keyboard) {
+    guide.direction.replaceChildren(
+      'Соперник ', layout.forward === 'right' ? 'справа' : 'слева', ' · ',
+      guideKeys(['forward'], layout), ' вперёд · ', guideKeys(['back'], layout), ' назад'
+    );
+  } else guide.direction.textContent = showingControls ?
+    'Для движения используйте крестовину или левый стик. «Вперёд» — к сопернику.' :
+    '«Вперёд» — к сопернику, «Назад» — от него.';
+}
+
 function populateGuide() {
+  guide.energy.textContent = 'Первый удар можно выполнить без затрат. Продолжения стоят ' +
+    seriesEnergy.slice(2).join(' → ') + ' энергии за удар.';
   for (const [slot, fighter] of fighterRoster.entries()) {
     const tab = document.createElement('button');
     tab.type = 'button';
@@ -580,22 +752,8 @@ function populateGuide() {
     tab.addEventListener('click', () => renderGuide(slot));
     guide.tabs.append(tab);
   }
-  for (const [index, button] of attackButtons.entries()) {
-    const item = document.createElement('p');
-    const term = document.createElement('strong');
-    const xboxKey = document.createElement('kbd');
-    xboxKey.className = 'xbox-key';
-    xboxKey.dataset.button = button.padLabel;
-    xboxKey.textContent = button.padLabel;
-    term.textContent = ' ' + button.name;
-    item.append(xboxKey, term, document.createElement('br'));
-    for (const label of [keymap[0][button.id][0].slice(3), 'Num ' + (index + 1)]) {
-      const key = document.createElement('kbd');
-      key.textContent = label;
-      item.append(key, ' ');
-    }
-    guide.legend.append(item);
-  }
+  guide.layouts.forEach((button, index) => button.addEventListener('click', () => updateGuideLayout(index)));
+  guide.compactToggle.addEventListener('click', () => updateGuideLayout(guide.layout, !guide.compact));
   for (const [section, label] of guideCategories.entries()) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -606,12 +764,33 @@ function populateGuide() {
   }
 }
 
-function renderGuide(slot, category = guide.section) {
+function renderGuide(slot, category = guide.section, resetScroll = true) {
   guide.slot = slot;
   guide.section = category;
   const fighter = fighterRoster[slot];
+  const player = guide.layout - 1;
+  const right = arenaScreens.has(screen) && fighters[player] ? fighters[player].face === 1 : player !== 1;
+  const layout = { keyboard: keymap[player], forward: right ? 'right' : 'left',
+    back: right ? 'left' : 'right', compact: player === 1 && guide.compact };
+  guide.layouts.forEach((button, index) => button.setAttribute('aria-pressed', String(guide.layout === index)));
+  guide.compactToggle.hidden = player !== 1;
+  guide.compactToggle.setAttribute('aria-pressed', String(layout.compact));
+  const showingControls = category === controlsSection;
+  guide.dialog.toggleAttribute('data-controls', showingControls);
+  guide.title.textContent = showingControls ? 'Управление' : 'Приёмы бойцов';
+  guide.tabs.hidden = showingControls;
+  guide.content.hidden = showingControls;
+  guide.controls.hidden = !showingControls;
+  guide.energy.hidden = showingControls || category === 0;
+  guide.padStatus.hidden = !showingControls || Boolean(layout.keyboard);
+  renderGuideDirection(layout, showingControls);
   [...guide.tabs.children].forEach((tab, index) => tab.setAttribute('aria-pressed', String(slot === index)));
   [...guide.sections.children].forEach((tab, index) => tab.setAttribute('aria-pressed', String(category === index)));
+  if (showingControls) {
+    renderGuideControls(layout);
+    if (resetScroll) guide.dialog.scrollTop = 0;
+    return;
+  }
   const profile = document.createElement('div');
   profile.className = 'guide-profile';
   const portrait = new Image();
@@ -620,59 +799,75 @@ function renderGuide(slot, category = guide.section) {
   const details = document.createElement('div');
   const measurements = document.createElement('p');
   measurements.textContent = fighter.heightCm + ' см · ' + fighter.weightKg + ' кг';
+  const limbs = document.createElement('p');
+  limbs.textContent = 'Руки ≈' + fighter.armLengthCm + ' см · ноги ≈' + fighter.legLengthCm + ' см';
   const lore = document.createElement('p');
   lore.textContent = fighter.lore;
   const style = document.createElement('p');
   style.textContent = fighter.style;
-  details.append(measurements, lore, style);
+  details.append(measurements, limbs, lore, style);
   profile.append(portrait, details);
   const lists = document.createElement('div');
+  lists.className = 'guide-moves';
+  const rage = fighter.abilities.find(ability => ability.move.spawn === 'rage')?.move;
   const skills = [
     ['Особые приёмы', fighter.abilities],
+    ...(rage?.headbutt ? [['Во время ярости', [{ name: 'Удар головой', input: ['headbutt'],
+      description: 'Короткий удар лбом вблизи. Нажмите кнопку блока один раз.' }]]] : []),
     ['Добивание', [finishers[fighter.id]]],
     ...(fighter.reviveHealth ? [['Способность', [{ name: 'Артефакт возрождения',
       description: 'Один раз за матч возвращает ' + fighter.reviveHealth + ' HP после смертельного удара.' }]]] : [])
   ];
-  const groups = category ? [[guideCategories[category], fighter.combos.filter(({input}) =>
+  const combos = [...fighter.combos, ...(rage?.combos ?? []).map(combo => ({ ...combo, rageOnly: true }))];
+  const groups = category ? [[guideCategories[category], combos.filter(({input}) =>
     category === 1 ? input.length === 2 : category === 2 ? input.length === 3 || input.length === 4 : input.length === 5)]] : skills;
   for (const [heading, entries] of groups) {
     const section = document.createElement('section');
     const title = document.createElement('h3');
     title.textContent = heading;
     const list = document.createElement('dl');
-    for (const { name, input, description } of entries) {
+    for (const { name, input, description, rageOnly } of entries) {
       const term = document.createElement('dt');
       term.textContent = name;
-      if (input) {
-        const sequence = document.createElement('span');
-        sequence.className = 'guide-input';
-        for (const [index, command] of input.entries()) {
-          if (index) sequence.append('›');
-          const key = document.createElement('kbd');
-          const button = attackButtons.find(option => option.id === command);
-          if (button) {
-            key.textContent = button.padLabel;
-            key.className = 'xbox-key';
-            key.dataset.button = button.padLabel;
-          } else key.textContent = { down: '↓', forward: 'Вперёд', back: 'Назад', risingHook: '↓, ↑' }[command];
-          sequence.append(key);
-        }
-        term.append(sequence);
-      }
+      if (input) term.append(guideKeys(input, layout));
       const detail = document.createElement('dd');
-      detail.textContent = description;
+      detail.textContent = rageOnly ? 'Только в ярости. ' + description : description;
       list.append(term, detail);
     }
     section.append(title, list);
     lists.append(section);
   }
   guide.content.replaceChildren(profile, lists);
-  guide.dialog.scrollTop = 0;
+  if (resetScroll) guide.dialog.scrollTop = 0;
+}
+
+function stepGuideLayout(direction, focus = false) {
+  const count = guide.layouts.length;
+  const next = (guide.layout + direction + count) % count;
+  updateGuideLayout(next);
+  if (focus) guide.layouts[next].focus();
 }
 
 function stepGuide(direction) {
+  if (guide.section === controlsSection) return;
   const count = fighterRoster.length;
   renderGuide((guide.slot + direction + count) % count);
+}
+
+function stepGuideSection(direction, focus = false) {
+  const count = guideCategories.length;
+  const section = (guide.section + direction + count) % count;
+  renderGuide(guide.slot, section);
+  if (focus) guide.sections.children[section].focus();
+}
+
+function openGuide(category, settingsBack = false) {
+  if (settings.dialog.open) settings.dialog.close();
+  clearGameKeys();
+  guide.settingsBack = settingsBack;
+  guide.close.textContent = settingsBack ? 'К настройкам' : 'Закрыть';
+  renderGuide(screen === 'roster' ? rosterCursor[rosterFocus] : lineup[0], category);
+  guide.dialog.showModal();
 }
 
 function toggleGuide() {
@@ -680,15 +875,64 @@ function toggleGuide() {
     guide.dialog.close();
     return;
   }
-  if (settings.dialog.open) settings.dialog.close();
-  clearGameKeys();
-  renderGuide(screen === 'roster' ? rosterCursor[rosterFocus] : lineup[0], 0);
-  guide.dialog.showModal();
+  openGuide(0);
+}
+
+function toggleCollisionBoxes() {
+  showCollisionBoxes = !showCollisionBoxes;
+  collisionBoxes.setAttribute('aria-pressed', String(showCollisionBoxes));
+}
+
+function readRoundRules() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(roundRulesKey)) ?? {};
+    return {
+      seconds: [...roundTimeOptions.values()].includes(saved.seconds) ? saved.seconds : defaultRoundLength,
+      invulnerable: saved.invulnerable === true
+    };
+  } catch {
+    return { seconds: defaultRoundLength, invulnerable: false };
+  }
+}
+
+function renderRoundSettings() {
+  for (const [button, seconds] of roundTimeOptions) {
+    button.setAttribute('aria-pressed', String(seconds === roundRules.seconds));
+  }
+  settings.infiniteHealth.setAttribute('aria-pressed', String(roundRules.invulnerable));
+  settings.infiniteHealth.querySelector('span').textContent = roundRules.invulnerable ? 'вкл' : 'выкл';
+}
+
+function updateRoundRules(next) {
+  const timeChanged = next.seconds !== roundRules.seconds;
+  if (timeChanged || next.invulnerable !== roundRules.invulnerable) battleTelemetry.changeRules(next);
+  roundRules = next;
+  try {
+    localStorage.setItem(roundRulesKey, JSON.stringify(next));
+  } catch {
+    // The settings still work for the open page.
+  }
+  const inRound = screen === 'intro' || screen === 'fight';
+  if (inRound || !arenaScreens.has(screen)) {
+    if (timeChanged) remaining = Math.max(0, (roundRules.seconds ?? Infinity) - (inRound ? combatTime : 0));
+    for (const fighter of fighters) fighter.invulnerable = roundRules.invulnerable;
+    updateHud();
+  }
+  renderRoundSettings();
+}
+
+function stepRoundTimeFocus(direction) {
+  const index = settings.roundTimes.indexOf(document.activeElement);
+  if (index < 0 || !direction) return false;
+  settings.roundTimes[clamp(index + direction, 0, settings.roundTimes.length - 1)].focus();
+  return true;
 }
 
 function openSettings() {
   clearGameKeys();
   settings.status.textContent = '';
+  renderRoundSettings();
+  updateCombatSettings();
   settings.dialog.showModal();
 }
 
@@ -701,11 +945,88 @@ function updateSettings(pads) {
   } else if (pads.some(pad => pad.tap(xbox.a))) {
     settingsOptions[activeOption]?.click();
   } else {
+    const horizontal = Number(pads.some(pad => pad.directionTap('right'))) -
+      Number(pads.some(pad => pad.directionTap('left')));
+    if (stepRoundTimeFocus(horizontal)) return;
     const direction = Number(pads.some(pad => pad.directionTap('down'))) -
       Number(pads.some(pad => pad.directionTap('up')));
     if (!direction) return;
-    settingsOptions[(activeOption + direction + settingsOptions.length) % settingsOptions.length].focus();
+    const enabled = settingsOptions.filter(button => !button.disabled);
+    const index = enabled.indexOf(document.activeElement);
+    enabled[(index + direction + enabled.length) % enabled.length].focus();
   }
+}
+
+function beginCombatRecording(complete) {
+  battleTelemetry.beginMatch({
+    arena: arenas[arenaSlot].id, startedAt: new Date().toISOString(),
+    fighters: lineup.map(slot => fighterRoster[slot].id), roundTarget
+  }, complete);
+}
+
+function stopCombatRecording() {
+  for (const fighter of fighters) {
+    if (fighter.strike) battleTelemetry.finishSeries(fighter.strike, fighter.index);
+  }
+  battleTelemetry.finishRound(fighters, 'aborted');
+  battleTelemetry.finishMatch();
+}
+
+function toggleCombatRecording() {
+  battleTelemetry.enabled = !battleTelemetry.enabled;
+  if (!battleTelemetry.enabled) {
+    stopCombatRecording();
+  } else if (['intro', 'fight', 'between', 'transition'].includes(screen)) {
+    beginCombatRecording(screen === 'intro' && roundNumber === 1);
+    if (screen === 'intro' || screen === 'fight') {
+      battleTelemetry.beginRound(roundNumber, fighters, roundRules, screen === 'intro', canvas.width);
+    }
+  }
+  updateCombatSettings();
+}
+
+function updateCombatSettings() {
+  metricsView.record.setAttribute('aria-pressed', String(battleTelemetry.enabled));
+  metricsView.export.disabled = !battleTelemetry.matches.length;
+  const completed = battleTelemetry.matches.filter(match => match.complete && match.result === 'completed').length;
+  metricsView.status.textContent = battleTelemetry.matches.length ?
+    'Записей в этой вкладке — ' + battleTelemetry.matches.length + ' · полных завершённых матчей — ' + completed :
+    'Включите запись перед боем для полного отчёта. Замеры доступны до обновления страницы.';
+}
+
+function renderCombatMetrics(stamp) {
+  const round = battleTelemetry.round;
+  const visible = Boolean(round && visibleMetrics.size);
+  metricsView.panel.hidden = !visible;
+  if (!visible || stamp - lastMetricsRefresh < 80) return;
+  lastMetricsRefresh = stamp;
+  for (const [index, stats] of round.sides.entries()) {
+    const { damage, hits, blocks, control, lastAttack, lastCombo, input } = stats;
+    const { buffer } = fighters[index];
+    const seconds = value => value.toFixed(2).replace('.', ',') + ' с';
+    const lines = {
+      damage: 'Урон ' + damage + ' · попадания ' + hits + ' · в блок ' + blocks,
+      action: lastAttack && lastAttack.label + ' · ' + lastAttack.damage,
+      combo: lastCombo && lastCombo.label + ' · ' + lastCombo.hits + ' поп. · ' + lastCombo.damage + ' урона · ' + lastCombo.energy + ' энергии',
+      control: 'Под контролем ' + seconds(control.totalSeconds) + ' · максимум ' + seconds(control.longestSeconds),
+      input: 'Буфер ' + buffer.length + (buffer.length ? ' · ' + seconds(Math.max(0, buffer[0].expires - combatTime)) : '') +
+        ' · заменено ' + input.replaced + ' · истекло ' + input.expired + ' · сброшено ' + input.discarded
+    };
+    for (const [key, row] of Object.entries(metricsView.sides[index])) {
+      row.hidden = !lines[key] || !visibleMetrics.has(key === 'action' || key === 'combo' ? 'damage' : key);
+      if (!row.hidden && row.textContent !== lines[key]) row.textContent = lines[key];
+    }
+  }
+}
+
+function exportCombatReport() {
+  const report = new Blob([JSON.stringify(battleTelemetry.snapshot(fighters), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(report);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'meh-na-meh-balance-' + new Date().toISOString().replaceAll(':', '-') + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function pickFighter(index, slot) {
@@ -798,12 +1119,16 @@ function inputFor(fighter, pad) {
   const down = has(heldKeys, map.down) || pad.directions.down;
   const forward = fighter.face > 0 ? 'right' : 'left';
   const commands = [];
+  const headbutt = rageActive(fighter) && fighter.rageMove.headbutt;
   for (const code of tappedKeys) {
     const direction = ['down', 'jump', 'left', 'right'].find(key => map[key].includes(code));
     if (direction) commands.push({ key: direction === 'jump' ? 'up' :
       direction === 'down' ? 'down' : direction === forward ? 'forward' : 'back' });
     const button = attackButtons.find(({id}) => map[id].includes(code));
     if (button) commands.push({ key: button.id, down: crouchedAttackKeys.has(code) });
+    if (headbutt && map.block.includes(code) && !commands.some(command => command.key === 'headbutt')) {
+      commands.push({ key: 'headbutt' });
+    }
   }
   if (pad.directionTap('down')) commands.push({ key: 'down' });
   if (pad.directionTap('left')) commands.push({ key: forward === 'left' ? 'forward' : 'back' });
@@ -812,12 +1137,15 @@ function inputFor(fighter, pad) {
   for (const { id, pad: button } of attackButtons) {
     if (pad.tap(button) && !commands.some(command => command.key === id)) commands.push({ key: id, down });
   }
+  if (headbutt && pad.tap(xbox.rt) && !commands.some(command => command.key === 'headbutt')) {
+    commands.push({ key: 'headbutt' });
+  }
   return {
     direction: Number(Boolean(right)) - Number(Boolean(left)), jump: jumping, down, commands,
-    block: has(heldKeys, map.block) || pad.buttons[xbox.rt],
-    run: has(heldKeys, map.run) || pad.buttons[xbox.rb],
-    backstep: has(tappedKeys, map.backstep) || pad.tap(xbox.lb),
-    throw: has(tappedKeys, map.throw) || pad.tap(xbox.lt)
+    block: has(heldKeys, map.block) || pad.buttons[xbox[padCombatButtons.block]],
+    run: has(heldKeys, map.run) || pad.buttons[xbox[padCombatButtons.run]],
+    backstep: has(tappedKeys, map.backstep) || pad.tap(xbox[padCombatButtons.backstep]),
+    throw: has(tappedKeys, map.throw) || pad.tap(xbox[padCombatButtons.throw])
   };
 }
 
@@ -837,13 +1165,25 @@ function tick(dt, pads) {
     return;
   }
   if (screen !== 'fight') return;
+  if (!remaining && !activeThrow) {
+    endRound();
+    return;
+  }
   const inputs = fighters.map((fighter, index) => inputFor(fighter, pads[index]));
-  combatTime += dt;
+  if (hitStop <= 0 && !activeThrow) combatTime += dt;
   for (const [index, fighter] of fighters.entries()) recordCombatInput(fighter, inputs[index]);
   effects = effects.filter(effect => (effect.life -= dt) > 0);
   shake = Math.max(0, shake - dt * 35);
   if (hitStop > 0) {
+    battleTelemetry.step(Math.min(dt, hitStop), fighters, true);
     hitStop -= dt;
+    return;
+  }
+  if (activeThrow) {
+    battleTelemetry.step(Math.min(dt, activeThrow.style.time - activeThrow.elapsed), fighters);
+    advanceGrapple(dt);
+    updateHud();
+    if (!activeThrow && (!remaining || fighters.some(fighter => !fighter.hp))) endRound();
     return;
   }
   if (fightCue > 0) {
@@ -854,18 +1194,24 @@ function tick(dt, pads) {
   const steps = Math.max(1, Math.ceil(dt * 120));
   const step = dt / steps;
   for (let frame = 0; frame < steps; frame++) {
+    battleTelemetry.step(step, fighters);
     for (const [index, fighter] of fighters.entries()) {
       moveFighter(fighter, fighters[1 - index], inputs[index], step);
     }
     separateFighters();
-    const hits = fighters.map((fighter, index) => strikeHit(fighter, fighters[1 - index], step)).filter(Boolean);
+    for (const fighter of fighters) advanceStrike(fighter, step);
+    const hits = fighters.map((fighter, index) => strikeHit(fighter, fighters[1 - index])).filter(Boolean);
     flyProjectiles(step, hits);
     flyHazards(step, hits);
+    const strikes = battleTelemetry.round && hits.length ? fighters.map(fighter => fighter.strike) : null;
     hits.forEach(applyHit);
-    if (hitStop > 0 || fighters.some(fighter => !fighter.hp)) break;
+    for (const [index, strike] of strikes?.entries() ?? []) {
+      if (strike && strike !== fighters[index].strike) battleTelemetry.finishSeries(strike, index);
+    }
+    if (activeThrow || hitStop > 0 || fighters.some(fighter => !fighter.hp)) break;
   }
   updateHud();
-  if (!remaining || fighters.some(fighter => !fighter.hp)) endRound();
+  if (!activeThrow && (!remaining || fighters.some(fighter => !fighter.hp))) endRound();
 }
 
 function unlockSound() {
@@ -887,6 +1233,8 @@ const soundProfiles = {
   hiccup: [510, 86, .20, 'sawtooth', .088], hiccupLow: [290, 67, .23, 'triangle', .16], mire: [162, 46, .32, 'triangle', .17],
   serpent: [88, 189, .53, 'sawtooth', .07], serpentFire: [470, 72, .31, 'sawtooth', .14], dash: [172, 91, .095, 'triangle', .08],
   anchor: [475, 126, .26, 'triangle', .115], arthur: [236, 490, .21, 'sine', .11], verdict: [259, 103, .14, 'triangle', .13],
+  rage: [86, 278, .34, 'sawtooth', .12],
+  headbutt: [159, 54, .16, 'triangle', .17], arthurRage: [445, 174, .23, 'sawtooth', .075],
   catdash: [178, 80, .115, 'triangle', .089], catswipe: [657, 256, .12, 'triangle', .11],
   catleap: [361, 641, .17, 'sine', .095], catroll: [210, 77, .16, 'triangle', .12],
   shag: [204, 73, .22, 'triangle', .13], rule: [423, 252, .19, 'sawtooth', .082],
@@ -973,10 +1321,13 @@ function frame(stamp) {
       pads.some(pad => pad.tap(xbox.a) || pad.tap(xbox.menu))) dismissOpening();
   } else if (guide.dialog.open) {
     if (pads.some(pad => pad.tap(xbox.view) || pad.tap(xbox.b))) guide.dialog.close();
+    else if (pads.some(pad => pad.tap(xbox.lt))) stepGuideLayout(-1);
+    else if (pads.some(pad => pad.tap(xbox.rt))) stepGuideLayout(1);
+    else if (!guide.compactToggle.hidden && pads.some(pad => pad.tap(xbox.y))) guide.compactToggle.click();
     else if (pads.some(pad => pad.directionTap('left'))) stepGuide(-1);
     else if (pads.some(pad => pad.directionTap('right'))) stepGuide(1);
-    else if (pads.some(pad => pad.tap(xbox.lb))) renderGuide(guide.slot, (guide.section + 3) % guideCategories.length);
-    else if (pads.some(pad => pad.tap(xbox.rb))) renderGuide(guide.slot, (guide.section + 1) % guideCategories.length);
+    else if (pads.some(pad => pad.tap(xbox.lb))) stepGuideSection(-1);
+    else if (pads.some(pad => pad.tap(xbox.rb))) stepGuideSection(1);
     else if (pads.some(pad => pad.directions.up)) guide.dialog.scrollTop -= dt * 370;
     else if (pads.some(pad => pad.directions.down)) guide.dialog.scrollTop += dt * 370;
   } else if (pads.some(pad => pad.tap(xbox.view))) toggleGuide();
@@ -990,12 +1341,25 @@ function frame(stamp) {
   tappedKeys.clear();
   crouchedAttackKeys.clear();
   const arena = arenas[screen === 'roster' ? rosterArena : arenaSlot];
+  const showBoxes = showCollisionBoxes && screen === 'fight';
+  if (collisionLegend.hidden === showBoxes) collisionLegend.hidden = !showBoxes;
+  renderCombatMetrics(stamp);
   drawFight(context, canvas, floor, fighters, projectiles, hazards, effects, stamp / 1000, shake, arena.snow,
-    arenaScreens.has(screen) ? finale : null);
+    arenaScreens.has(screen) ? finale : null, showBoxes);
   requestAnimationFrame(frame);
 }
 
 window.addEventListener('keydown', event => {
+  if (event.code === 'F4' && !event.altKey && !event.metaKey && !event.ctrlKey) {
+    event.preventDefault();
+    if (!event.repeat) toggleCombatRecording();
+    return;
+  }
+  if (event.code === 'F3' && !event.altKey && !event.metaKey && !event.ctrlKey) {
+    event.preventDefault();
+    if (!event.repeat) toggleCollisionBoxes();
+    return;
+  }
   if (event.code === 'F2' && !event.repeat) {
     event.preventDefault();
     if (screen === 'opening') dismissOpening();
@@ -1003,17 +1367,24 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (guide.dialog.open) {
-    if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+    if (!event.altKey && !event.metaKey && !event.ctrlKey && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) {
       event.preventDefault();
-      stepGuide(event.code === 'ArrowLeft' ? -1 : 1);
+      const direction = event.code === 'ArrowLeft' ? -1 : 1;
+      if (guide.layouts.includes(event.target)) stepGuideLayout(direction, true);
+      else if (guide.sections.contains(event.target)) stepGuideSection(direction, true);
+      else stepGuide(direction);
     }
     return;
   }
-  if (settings.dialog.open) return;
+  if (settings.dialog.open) {
+    const horizontal = Number(event.code === 'ArrowRight') - Number(event.code === 'ArrowLeft');
+    if (!event.altKey && !event.metaKey && !event.ctrlKey && stepRoundTimeFocus(horizontal)) event.preventDefault();
+    return;
+  }
   if (!gameKeys.has(event.code) || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.code === 'Enter' && event.target instanceof HTMLButtonElement && event.target !== view.action) return;
   event.preventDefault();
-  if (!heldKeys.has(event.code)) {
+  if (!event.repeat && !heldKeys.has(event.code)) {
     tappedKeys.add(event.code);
     if (keymap.some(map => has(heldKeys, map.down) && attackButtons.some(({id}) => map[id].includes(event.code)))) {
       crouchedAttackKeys.add(event.code);
@@ -1030,6 +1401,7 @@ function clearGameKeys() {
   heldKeys.clear();
   tappedKeys.clear();
   crouchedAttackKeys.clear();
+  for (const fighter of fighters) clearCombatBuffer(fighter);
 }
 window.addEventListener('blur', () => {
   clearGameKeys();
@@ -1039,9 +1411,31 @@ view.action.addEventListener('click', activate);
 view.skipOpening.addEventListener('click', () => { unlockSound(); dismissOpening(); });
 guide.open.addEventListener('click', toggleGuide);
 guide.close.addEventListener('click', () => guide.dialog.close());
+guide.dialog.addEventListener('close', () => {
+  if (guide.dialog.open || !guide.settingsBack) return;
+  guide.settingsBack = false;
+  openSettings();
+  settings.controls.focus();
+});
 settings.open.addEventListener('click', openSettings);
 settings.close.addEventListener('click', () => settings.dialog.close());
+settings.controls.addEventListener('click', () => openGuide(controlsSection, true));
 settings.mainMenu.addEventListener('click', returnToMainMenu);
+for (const [button, seconds] of roundTimeOptions) {
+  button.addEventListener('click', () => updateRoundRules({ ...roundRules, seconds }));
+}
+settings.infiniteHealth.addEventListener('click', () => updateRoundRules({ ...roundRules, invulnerable: !roundRules.invulnerable }));
+collisionBoxes.addEventListener('click', toggleCollisionBoxes);
+metricsView.record.addEventListener('click', toggleCombatRecording);
+metricsView.export.addEventListener('click', exportCombatReport);
+for (const option of metricsView.options) {
+  option.addEventListener('click', () => {
+    const metric = option.dataset.combatMetric;
+    if (visibleMetrics.has(metric)) visibleMetrics.delete(metric);
+    else visibleMetrics.add(metric);
+    option.setAttribute('aria-pressed', String(visibleMetrics.has(metric)));
+  });
+}
 rosterView.back.addEventListener('click', leaveRoster);
 rosterView.change.addEventListener('click', openRoster);
 rosterView.fight.addEventListener('click', fightWithSelection);

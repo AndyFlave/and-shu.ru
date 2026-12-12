@@ -1,89 +1,241 @@
 'use strict';
 
 const commandWindow = .64;
+const attackBufferWindow = .125;
+const comboBufferWindow = .80;
 const gravity = 1540;
 const hiccupBeat = .19;
 const hiccupRange = 432;
 const mobilityMax = 100;
+const recoveredStamina = 24;
+const seriesEnergy = [0, 0, 12, 16, 20, 24];
+const seriesLinkWindow = .115;
+const pressureInterval = .72;
+const escapeWindow = .32;
 const maxSeriesDamage = 38;
 const seriesScale = [1, .83, .70, .61, .52];
-const crouchMoves = { highPunch: 'upper', lowPunch: 'crouchHook', highKick: 'knee', lowKick: 'sweep' };
+const crouchMoves = { highPunch: 'upper', lowPunch: 'crouchPunch', highKick: 'knee', lowKick: 'crouchKick' };
 const cloudHit = { damage: 4, force: 0, level: 'low', chip: 0, hazard: true };
 const summonHit = { damage: 3, force: 55, level: 'low', chip: 0, hazard: true };
 const serpentHit = { damage: 18, force: 218, level: 'low', chip: 2, visual: 'ouroboros' };
 const hiccupHit = { damage: 6, force: 105, level: 'mid', chip: 1, hitStun: .1, visual: 'hiccup' };
-const anchorHit = { damage: 14, force: 96, pull: 427, level: 'mid', chip: 1, hitStun: .24, visual: 'anchor' };
-const arthurHit = { damage: 16, force: 185, level: 'low', chip: 1, visual: 'arthur' };
+const anchorHit = { damage: 6, force: 0, level: 'mid', chip: 0, visual: 'anchor' };
+const anchorHypnosis = 1;
+const arthurHit = { damage: 16, force: 185, level: 'low', chip: 1, visual: 'arthur', fixedDamage: true };
+const ragingArthurHit = { ...arthurHit, damage: 20 };
 const portalHit = { damage: 14, force: 184, launch: 338, level: 'low', chip: 2, visual: 'portal' };
 const portalWarmup = .30;
 const portalActive = .11;
+const throwStyles = {
+  shoulder: { time: .32, turn: 'trip-windup', finish: 'upper', lean: .17, launch: 215, speed: 184, damage: 8,
+    arc: [[.35, 38, 24, .12], [.72, -12, 118, 1.65], [1, -72, 80, 2.45]] },
+  heave: { time: .38, turn: 'throw-grab', finish: 'cast', lean: .23, launch: 285, speed: 165, damage: 9,
+    arc: [[.37, 37, 23, .15], [.69, 49, 79, -.35], [1, 94, 100, -.92]] },
+  hip: { time: .35, turn: 'trip-windup', finish: 'verdict', lean: .28, launch: 90, speed: 182, damage: 9,
+    arc: [[.36, 36, 14, .26], [.65, 17, 81, 1.65], [1, -70, 42, 2.75]] },
+  slam: { time: .39, turn: 'scruff', finish: 'shoulder', lean: .31, launch: 54, speed: 125, damage: 9,
+    arc: [[.34, 39, 39, .16], [.65, 52, 94, -.65], [1, 83, 21, -1.35]] },
+  redirect: { time: .27, turn: 'trip-windup', finish: 'body-punch', lean: .09, launch: 92, speed: 172, damage: 7,
+    arc: [[.30, 42, 7, .14], [.62, 16, 36, 1.05], [1, -62, 25, 2.03]] },
+  spin: { time: .31, turn: 'trip-windup', finish: 'cast', lean: .28, launch: 157, speed: 201, damage: 8,
+    arc: [[.32, 35, 14, .38], [.66, -8, 63, 2.61], [1, 77, 68, 5.3]] }
+};
+let activeThrow = null;
+
+function rageActive(fighter) {
+  return Boolean(fighter?.rageMove && fighter.rageUntil > combatTime);
+}
+
+function attackMove(fighter, key) {
+  return key === 'headbutt' ? (rageActive(fighter) ? fighter.rageMove.headbutt : undefined) : fighter.model.moves[key];
+}
+
+function openerRoutes(fighter, key) {
+  const rageRoutes = rageActive(fighter) ? fighter.rageMove.combos : null;
+  const routes = rageRoutes ? [...fighter.model.combos, ...rageRoutes] : fighter.model.combos;
+  return routes.filter(route => route.input[0] === key);
+}
+
+function bindAnchor(fighter, source, face) {
+  const distance = Math.abs(fighter.x - source.x);
+  const duration = clamp(distance / 2600, .10, .32);
+  clearCombatBuffer(fighter);
+  fighter.anchorBind = { source, face, fromX: fighter.x, fromY: fighter.y, duration, pull: duration, hypnosis: anchorHypnosis };
+  fighter.pressure = null;
+  fighter.vy = fighter.airX = fighter.knock = fighter.roll = fighter.landing = 0;
+  fighter.jumping = fighter.crouch = false;
+  return duration;
+}
+
+function advanceAnchorBinding(fighter, dt) {
+  const bind = fighter.anchorBind;
+  if (!bind) return false;
+  if (bind.pull > 0) {
+    bind.pull = Math.max(0, bind.pull - dt);
+    const progress = 1 - bind.pull / bind.duration;
+    const ease = progress * progress * (3 - 2 * progress);
+    const gap = fighter.model.width + bind.source.model.width + 12;
+    const goal = clamp(bind.source.x + bind.face * gap, stageBounds.left, stageBounds.right);
+    fighter.x = bind.fromX + (goal - bind.fromX) * ease;
+    fighter.y = bind.fromY + (floor - bind.fromY) * ease;
+    return true;
+  }
+  bind.hypnosis = Math.max(0, bind.hypnosis - dt);
+  if (!bind.hypnosis) {
+    fighter.anchorBind = null;
+    openRecoveryWindow(fighter);
+  }
+  return false;
+}
+
+function spendStamina(fighter, cost, reason) {
+  battleTelemetry.spend(fighter, reason, Math.min(cost, fighter.stamina));
+  fighter.stamina = Math.max(0, fighter.stamina - cost);
+  if (!fighter.stamina) fighter.exhausted = true;
+  fighter.staminaRegenAt = combatTime + .76;
+}
+
+function openRecoveryWindow(fighter) {
+  fighter.breakoutPending = true;
+  fighter.pressure = null;
+}
+
+function closeCombo(strike) {
+  if (strike.depth > 1 && strike.linkTarget) openRecoveryWindow(strike.linkTarget);
+  strike.routes = [];
+  strike.linkTarget = null;
+  strike.connected = false;
+}
+
+function expireAttackBuffer(fighter) {
+  const expired = fighter.buffer.findIndex(attack => attack.expires <= combatTime);
+  if (expired !== -1) {
+    battleTelemetry.input(fighter, 'expired', fighter.buffer.length - expired);
+    fighter.buffer.length = expired;
+  }
+}
+
+function bufferAttack(fighter, attack) {
+  const strike = fighter.strike;
+  const first = fighter.buffer[0];
+  const opener = strike || first;
+  if (opener && !attack.ability && !attack.down && !fighter.exhausted && !fighter.stun) {
+    const depth = strike?.depth ?? 1;
+    const pending = fighter.buffer.slice(strike ? 0 : 1);
+    const routes = strike?.routes ?? (!first.down && !first.ability ? openerRoutes(fighter, first.key) : []);
+    const keys = [...pending, attack];
+    if (routes.some(route => keys.every((queued, index) => !queued.down && !queued.ability &&
+      route.input[depth + index] === queued.key))) {
+      fighter.buffer.push({ ...attack, comboOnly: true, expires: combatTime + comboBufferWindow });
+      battleTelemetry.buffer(fighter);
+      return;
+    }
+  }
+  battleTelemetry.input(fighter, 'replaced', fighter.buffer.length);
+  fighter.buffer = [{ ...attack, expires: combatTime + attackBufferWindow }];
+  battleTelemetry.buffer(fighter);
+}
+
+function discardComboBuffer(fighter) {
+  if (fighter.buffer[0]?.comboOnly) {
+    battleTelemetry.input(fighter, 'discarded', fighter.buffer.length);
+    fighter.buffer.length = 0;
+  }
+}
+
+function clearCombatBuffer(fighter) {
+  battleTelemetry.input(fighter, 'discarded', fighter.buffer.length);
+  fighter.buffer.length = 0;
+  fighter.commands.length = 0;
+  fighter.backstepUntil = fighter.throwUntil = fighter.jumpUntil = 0;
+}
 
 function recordCombatInput(fighter, input) {
+  if (activeThrow || fighter.anchorBind) return;
   if (input.backstep) fighter.backstepUntil = combatTime + .17;
   if (input.throw) fighter.throwUntil = combatTime + .19;
   fighter.commands = fighter.commands.filter(command => combatTime - command.time <= commandWindow);
-  fighter.buffer = fighter.buffer.filter(attack => attack.expires > combatTime);
-  let hook = false;
+  expireAttackBuffer(fighter);
   for (const command of input.commands) {
     const previous = fighter.commands.at(-1);
     const key = command.key;
     fighter.commands.push({ key: command.key, time: combatTime });
-    if (key === 'up' && previous?.key === 'down' && combatTime - previous.time <= .30 &&
-      grounded(fighter) && !input.down && !input.block && !input.direction) {
-      fighter.buffer.push({ key: 'risingHook', expires: combatTime + .46 });
-      hook = true;
-      continue;
-    }
-    if (!fighter.model.moves[key]) continue;
+    if (!attackMove(fighter, key)) continue;
+    battleTelemetry.input(fighter, 'presses', 1);
     const ability = grounded(fighter) && fighter.model.abilities.find(candidate =>
       combatTime >= (fighter.cooldowns.get(candidate) ?? 0) &&
       candidate.input.every((key, index) => fighter.commands.at(index - candidate.input.length)?.key === key)
     );
     if (ability) {
       fighter.commands = [];
-      fighter.buffer = [{ ability, key, expires: combatTime + .31 }];
-    } else if (fighter.buffer.length < 4) {
+      bufferAttack(fighter, { ability, key });
+    } else {
       const stepBack = input.direction === -fighter.face || (previous?.key === 'back' && combatTime - previous.time <= .13);
-      const trip = key === 'lowKick' && !command.down && stepBack;
-      fighter.buffer.push({ ...command, key: trip ? 'trip' : key, expires: combatTime + .62 });
+      const trip = key === 'lowKick' && !command.down && stepBack && grounded(fighter);
+      bufferAttack(fighter, { ...command, key: trip ? 'trip' : key });
     }
   }
-  if (hook) fighter.jumpUntil = 0;
-  else if (input.jump) {
+  if (input.jump) {
     fighter.jumpUntil = combatTime + .17;
     fighter.jumpDirection = input.direction;
   }
 }
 
-function startStrike(fighter, move, { routes = [], combo, depth = 1, dealt = 0, ability, lowPose = false } = {}) {
-  fighter.strike = { move, elapsed: 0, face: fighter.face, landed: false, connected: false, routes, combo, depth, dealt, ability, lowPose };
+function startStrike(fighter, move, { routes = [], combo, depth = 1, dealt = 0, ability, key = move.pose } = {}) {
+  if (depth === 1 && fighter.exhausted) {
+    move = { ...move, startup: move.startup * 1.24, recovery: move.recovery * 1.28 };
+    routes = [];
+  }
+  fighter.escapeUntil = 0;
+  const raging = rageActive(fighter);
+  const ragingArthur = raging && ability?.move.spawn === 'arthur';
+  const attackKey = ability ? 'ability:' + ability.input.join('+') + (ragingArthur ? ':rage' : '') :
+    depth > 1 ? 'link:' + key + ':' + move.pose : key;
+  const label = ability ? ability.name + (ragingArthur ? ' · ярость' : '') :
+    (depth > 1 ? 'Звено · ' : '') + (combatAttackLabels[key] ?? key);
+  const attempt = battleTelemetry.attempt(fighter, attackKey, label);
+  fighter.strike = { move, elapsed: 0, face: fighter.face, landed: false, connected: false, routes, combo, depth, dealt, ability, attempt, raging };
   fighter.guard = false;
   if (ability) fighter.cooldowns.set(ability, combatTime + move.cooldown);
 }
 
 function startBufferedStrike(fighter) {
   const attack = fighter.buffer.shift();
-  const { moves, combos } = fighter.model;
+  if (attack.comboOnly) {
+    discardComboBuffer(fighter);
+    return;
+  }
+  const { moves } = fighter.model;
+  const normal = attackMove(fighter, attack.key);
+  if (!normal || (attack.key === 'headbutt' && !grounded(fighter))) {
+    discardComboBuffer(fighter);
+    return;
+  }
   if (grounded(fighter)) {
     if (attack.ability) {
       if (attack.ability.onlyAgainst && fighters[1 - fighter.index].model.id !== attack.ability.onlyAgainst) {
-        showLines([[fighter.index, 'Приём работает только против Никитоса']], .9);
+        showLines([[fighter.index, attack.ability.unavailableMessage]], .9);
+        return;
+      }
+      if (attack.ability.move.spawn === 'rage' && (rageActive(fighter) || fighter.rageCharge < fighter.rageMove.damageThreshold)) {
+        showLines([[fighter.index, rageActive(fighter) ? 'Ярость уже активна' : 'Ярость ещё не накоплена']], .75);
         return;
       }
       startStrike(fighter, attack.ability.move, { ability: attack.ability });
     } else if (attack.down) {
       fighter.crouch = true;
-      startStrike(fighter, moves[crouchMoves[attack.key]], { lowPose: true });
+      const key = crouchMoves[attack.key];
+      startStrike(fighter, moves[key], { key });
     } else {
-      const routes = combos.filter(route => route.input[0] === attack.key);
-      startStrike(fighter, moves[attack.key], { routes });
+      if (attack.key === 'headbutt') fighter.crouch = false;
+      startStrike(fighter, normal, { routes: openerRoutes(fighter, attack.key), key: attack.key });
     }
   } else if (fighter.jumping && !attack.ability && !fighter.airSpent &&
     (fighter.vy < 0 || floor - fighter.y > 30)) {
     const kick = attack.key.endsWith('Kick');
-    const airMove = fighter.roll ? (kick ? moves.flipKick : moves.flipPunch) : (kick ? moves.airKick : moves.airPunch);
+    const key = fighter.roll ? (kick ? 'flipKick' : 'flipPunch') : (kick ? 'airKick' : 'airPunch');
     fighter.airSpent = true;
-    startStrike(fighter, airMove);
+    startStrike(fighter, moves[key], { key });
   }
 }
 
@@ -91,23 +243,45 @@ function tryCombo(fighter) {
   const strike = fighter.strike;
   const attack = fighter.buffer[0];
   if (!strike?.routes.length || !strike.connected || !grounded(fighter) || !attack || attack.ability || attack.down) return;
+  const linkTime = strike.move.startup + Math.min(.045, strike.move.active * .60);
+  if (strike.elapsed < linkTime) return;
   const depth = strike.depth + 1;
-  const routes = strike.routes.filter(route => route.input[depth - 1] === attack.key);
+  const raging = rageActive(fighter);
+  const routes = strike.routes.filter(route => route.input[depth - 1] === attack.key &&
+    (raging || !fighter.rageMove?.combos?.includes(route)));
   if (!routes.length) return;
-  const base = fighter.model.moves[attack.key];
+  const base = attackMove(fighter, attack.key);
+  if (!base) return;
+  const target = strike.linkTarget;
+  if (!target?.stun || target.breakoutPending || strike.elapsed >= strike.followUpUntil) {
+    closeCombo(strike);
+    return;
+  }
+  const cost = seriesEnergy[depth];
+  if (fighter.exhausted || fighter.stamina < cost) {
+    closeCombo(strike);
+    if (attack.comboOnly) {
+      const recent = attack.expires - comboBufferWindow + attackBufferWindow;
+      battleTelemetry.input(fighter, 'discarded', fighter.buffer.length - Number(recent > combatTime));
+      fighter.buffer = recent > combatTime ? [{ ...attack, comboOnly: false, expires: recent }] : [];
+    }
+    showLines([[fighter.index, 'Не хватает энергии']], .64);
+    return;
+  }
   const finish = routes.find(route => depth === route.input.length);
   const cat = routes[0].catSteps?.[depth];
+  const overrides = { ...arthurAssists[cat], ...finish?.finish };
   const move = {
     ...base,
-    level: 'mid',
-    height: Math.min(base.height, 91),
-    band: base.band + 10,
-    ...arthurAssists[cat],
-    ...finish?.finish,
-    startup: Math.max(.060, base.startup * .67),
+    level: base.level === 'low' ? 'low' : 'mid',
+    band: base.band + 6,
+    ...overrides,
+    startup: Math.max(finish ? .085 : .060, base.startup * (finish ? .73 : .64)),
     travel: finish ? 24 : 22,
     cat
   };
+  if (move.pose !== base.pose) move.reachLimb = overrides.reachLimb;
+  if (move.pose === 'trip' || move.pose === 'sweep') move.level = 'low';
   if (finish) {
     move.finisher = depth;
     move.force = Math.max(move.force, depth < 4 ? 320 : 355);
@@ -117,9 +291,14 @@ function tryCombo(fighter) {
     }
   }
   const reserve = finish ? 0 : (Math.min(...routes.map(route => route.input.length)) - depth + 1) * 3;
-  move.damage = clamp(Math.round(move.damage * seriesScale[depth - 1]), 0, maxSeriesDamage - strike.dealt - reserve);
+  move.seriesDamageLimit = Math.max(0, maxSeriesDamage - strike.dealt - reserve);
+  move.damage = clamp(Math.round(move.damage * seriesScale[depth - 1]), 0, move.seriesDamageLimit);
+  spendStamina(fighter, cost, 'combo');
+  target.stun = Math.max(target.stun, move.startup + .061);
   fighter.buffer.shift();
-  startStrike(fighter, move, { routes: finish ? [] : routes, combo: routes[0], depth, dealt: strike.dealt });
+  startStrike(fighter, move, { routes: finish ? [] : routes, combo: routes[0], depth, dealt: strike.dealt, key: attack.key });
+  battleTelemetry.link(fighter, strike, fighter.strike, finish, cost);
+  fighter.strike.comboTarget = target;
 }
 
 function startJump(fighter, direction) {
@@ -154,7 +333,7 @@ function integrateAir(fighter, dt) {
   fighter.roll = 0;
   if (fighter.reaction?.kind === 'trip') {
     fighter.downed = .24;
-    fighter.escapeUntil = Math.max(fighter.escapeUntil, combatTime + .37);
+    openRecoveryWindow(fighter);
     effects.push({ x: fighter.x, y: floor - 2, life: .24, color: '#b8c5a6', dust: true, face: fighter.face });
     playSound('fall');
   }
@@ -181,8 +360,16 @@ function moveFighter(fighter, other, input, dt) {
   fighter.landing = Math.max(0, fighter.landing - dt);
   if (!fighter.stun) fighter.guardStun = false;
   fighter.running = false;
-  if (!input.run || fighter.stamina >= 24) fighter.exhausted = false;
-  if (fighter.backstep > 0) {
+  if (advanceAnchorBinding(fighter, dt)) return;
+  if (fighter.exhausted && fighter.stamina >= recoveredStamina) fighter.exhausted = false;
+  if (fighter.breakoutPending && !fighter.anchorBind && !fighter.stun && !fighter.downed && !fighter.landing && grounded(fighter)) {
+    fighter.breakoutPending = false;
+    fighter.escapeUntil = combatTime + escapeWindow;
+    showLines([[fighter.index, 'Окно для выхода']], escapeWindow);
+  }
+  if (fighter.anchorBind) {
+    fighter.crouch = false;
+  } else if (fighter.backstep > 0) {
     fighter.backstep = Math.max(0, fighter.backstep - dt);
     fighter.x -= fighter.face * 415 * dt;
   } else if (fighter.takeoff > 0) {
@@ -192,38 +379,42 @@ function moveFighter(fighter, other, input, dt) {
   } else if (!fighter.strike && (!fighter.stun || fighter.guardStun) && !fighter.landing && !fighter.downed) {
     fighter.face = other.x >= fighter.x ? 1 : -1;
     fighter.crouch = input.down && grounded(fighter);
-    fighter.guard = input.block && grounded(fighter);
-    if (!fighter.guard && !fighter.stun && grounded(fighter) && fighter.backstepUntil > combatTime && fighter.stamina >= 22) {
+    fighter.guard = input.block && grounded(fighter) && !rageActive(fighter);
+    if (!fighter.guard && !fighter.stun && grounded(fighter) && fighter.backstepUntil > combatTime && !fighter.exhausted && fighter.stamina >= 22) {
       fighter.backstep = .145;
       fighter.backstepUntil = 0;
-      fighter.stamina -= 22;
-      fighter.staminaRegenAt = combatTime + .57;
+      spendStamina(fighter, 22, 'backstep');
       playSound('dash');
     } else if (!fighter.guard && !fighter.stun && grounded(fighter) && fighter.throwUntil > combatTime && !fighter.crouch) {
       fighter.throwUntil = 0;
-      startStrike(fighter, throwMove);
+      startStrike(fighter, throwMove, { key: 'throw' });
     } else if (!fighter.guard && !fighter.stun && fighter.jumpUntil > combatTime && grounded(fighter) && !fighter.crouch) {
       startJump(fighter, input.direction || fighter.jumpDirection);
     }
     if (!fighter.guard && !fighter.stun && !fighter.takeoff && !fighter.backstep && !fighter.strike && fighter.buffer.length) startBufferedStrike(fighter);
     if (!fighter.guard && !fighter.stun && grounded(fighter) && input.direction && !fighter.crouch && !fighter.strike && !fighter.takeoff && !fighter.backstep) {
-      fighter.running = input.run && input.direction === fighter.face && !fighter.exhausted && fighter.stamina > 1;
+      fighter.running = input.run && input.direction === fighter.face && !fighter.exhausted && fighter.stamina > 0;
       if (fighter.running) {
-        fighter.stamina = Math.max(0, fighter.stamina - dt * 86);
-        fighter.exhausted = fighter.stamina <= 1;
-        fighter.staminaRegenAt = combatTime + .58;
+        spendStamina(fighter, dt * 86, 'run');
       }
-      fighter.x += fighter.model.speed * input.direction * dt * (fighter.running ? 1.77 : 1);
+      const speed = fighter.model.speed * (rageActive(fighter) ? fighter.rageMove.speedMultiplier : 1);
+      fighter.x += speed * input.direction * dt * (fighter.running ? 1.77 : 1);
       fighter.walking = true;
       fighter.stride += dt * (fighter.running ? 23 : 13) * input.direction * fighter.face;
     }
   } else if (!fighter.stun) {
     tryCombo(fighter);
   }
-  if (combatTime >= fighter.staminaRegenAt) fighter.stamina = Math.min(mobilityMax, fighter.stamina + dt * 61);
+  if (combatTime >= fighter.staminaRegenAt && !fighter.strike && !fighter.stun && !fighter.downed && grounded(fighter)) {
+    fighter.stamina = Math.min(mobilityMax, fighter.stamina + dt * 38);
+  }
   const strike = fighter.strike;
   if (strike?.move.travel && strike.elapsed < strike.move.startup + strike.move.active) {
-    fighter.x += strike.face * strike.move.travel * dt / (strike.move.startup + strike.move.active);
+    const duration = strike.move.startup + strike.move.active;
+    const ease = progress => progress * progress * (3 - 2 * progress);
+    const from = strike.elapsed / duration;
+    const to = Math.min(1, (strike.elapsed + dt) / duration);
+    fighter.x += strike.face * strike.move.travel * (ease(to) - ease(from));
   }
   integrateAir(fighter, dt);
   fighter.x = clamp(fighter.x + fighter.knock * dt, stageBounds.left, stageBounds.right);
@@ -235,9 +426,95 @@ function bodyTop(fighter) {
   return fighter.y - fighter.model.height * fraction;
 }
 
-function hurtbox(fighter) {
-  const half = fighter.model.width * (fighter.crouch ? .95 : .79);
-  return { left: fighter.x - half, right: fighter.x + half, top: bodyTop(fighter), bottom: fighter.y - 5 };
+function strikePhase(strike) {
+  if (strike.elapsed < strike.move.startup) return 'startup';
+  return strike.elapsed < strike.move.startup + strike.move.active ? 'active' : 'recovery';
+}
+
+function isContactMove(move) {
+  return !move.projectile && !move.spawn;
+}
+
+function meleeHitbox(fighter, strike) {
+  const { move, face } = strike;
+  const reach = contactReach(fighter.model, move);
+  if (!Number.isFinite(reach)) return null;
+  const near = fighter.x + face * 12;
+  const far = fighter.x + face * reach;
+  const y = fighter.y - move.height;
+  return { left: Math.min(near, far), right: Math.max(near, far), top: y - move.band, bottom: y + move.band };
+}
+
+function meleeMissReason(fighter, other, strike, attack, target) {
+  const { move, face } = strike;
+  if (other.downed) return 'Соперник упал';
+  if ((move.groundOnly || move.throw) && !grounded(other)) return 'Соперник в воздухе';
+  if (move.throw && other.backstep > 0) return 'Соперник отскочил';
+  if ((other.x - fighter.x) * face <= 0) return 'Соперник за спиной';
+  if (move.pose === 'throw-grab' && Math.abs(other.x - fighter.x) > fighter.model.width + other.model.width + 29) return 'Слишком далеко';
+  if (attack.right < target.left || attack.left > target.right) return 'Слишком далеко';
+  if (move.level === 'high' && other.crouch) return 'Соперник пригнулся';
+  if (attack.bottom < target.top || attack.top > target.bottom) return 'Удар прошёл по другой высоте';
+  return '';
+}
+
+function startGrapple(hit) {
+  const { source, target, strike, face } = hit;
+  const style = throwStyles[source.model.throwStyle];
+  strike.contactResult = 'Захват';
+  target.strike = null;
+  target.reaction = null;
+  if (target.anchorBind) target.anchorBind.pull = 0;
+  for (const fighter of [source, target]) {
+    clearCombatBuffer(fighter);
+    fighter.guard = false;
+    fighter.crouch = false;
+    fighter.walking = false;
+    fighter.knock = 0;
+  }
+  activeThrow = { hit, style, elapsed: 0, arc: [[0, (target.x - source.x) * face, 0, 0], ...style.arc] };
+  advanceGrapple(0);
+  playSound('lock');
+}
+
+function advanceGrapple(dt) {
+  const grab = activeThrow;
+  const { hit, style, arc } = grab;
+  const { source, target, strike, face } = hit;
+  grab.elapsed += dt;
+  const progress = Math.min(1, grab.elapsed / style.time);
+  const segment = arc.findIndex((point, index) => index > 0 && point[0] >= progress);
+  const [startTime, startX, startLift, startAngle] = arc[segment - 1];
+  const [endTime, endX, endLift, endAngle] = arc[segment];
+  const stretch = (progress - startTime) / (endTime - startTime);
+  const ease = stretch * stretch * (3 - 2 * stretch);
+  target.x = clamp(source.x + face * (startX + (endX - startX) * ease), stageBounds.left, stageBounds.right);
+  target.y = floor - startLift - (endLift - startLift) * ease;
+  target.throwFrame = {
+    pose: progress < .24 ? 'hit-back' : 'hit-air', face: -face, held: true,
+    angle: startAngle + (endAngle - startAngle) * ease
+  };
+  source.throwFrame = {
+    pose: progress < .28 ? 'throw-grab' : progress < .74 ? style.turn : style.finish, face,
+    angle: Math.sin(Math.PI * progress) * style.lean
+  };
+  if (progress < 1) return;
+
+  const releasePose = target.throwFrame;
+  activeThrow = null;
+  source.throwFrame = null;
+  target.throwFrame = null;
+  const releaseFace = Math.sign(endX) * face;
+  source.face = strike.face = releaseFace;
+  strike.elapsed = strike.move.startup + strike.move.active;
+  applyHit({
+    ...hit, face: releaseFace, x: target.x, y: target.y - 36, released: true,
+    move: { ...hit.move, damage: style.damage, launch: style.launch, throwSpeed: style.speed, knockdown: true }
+  });
+  if (target.reaction) {
+    target.reaction.releasePose = releasePose;
+    target.reaction.spin = (endAngle - startAngle) * 2;
+  }
 }
 
 function separateFighters() {
@@ -265,21 +542,22 @@ function blinkFighter(fighter, strike) {
   fighter.lastX = fighter.x;
   fighter.face = other.x >= fighter.x ? 1 : -1;
   strike.face = fighter.face;
-  effects.push({ x: from, y: fighter.y, arrival: fighter.x, face, color: fighter.model.spark, life: .32, blink: true });
+  effects.push({ model: fighter.model, x: from, y: fighter.y, arrival: fighter.x, face,
+    color: fighter.model.spark, life: .32, blink: true });
   playSound('blink');
 }
 
 function abilityEffect(fighter, strike) {
-  const { move, face, ability } = strike;
+  const { move, face, ability, attempt } = strike;
   const owner = fighter.index;
   const x = fighter.x + face * 48;
   const color = fighter.model.spark;
   if (move.projectile) {
     const end = x + face * (move.projectileRange ?? canvas.width);
-    projectiles.push({ owner, x, end, y: fighter.y - move.projectileHeight, face, move, color, launched: false });
+    projectiles.push({ owner, x, end, y: fighter.y - move.projectileHeight, face, move, color, launched: false, attempt });
   } else if (move.spawn === 'cloud') {
     playSound('mire');
-    hazards.push({ type: 'cloud', owner, x, y: floor, life: 2.48, age: 0, wait: .27, radius: 31, face, color: '#b9cb59' });
+    hazards.push({ type: 'cloud', owner, x, y: floor, life: 2.48, age: 0, wait: .27, radius: 31, face, color: '#b9cb59', attempt });
   } else if (move.spawn === 'ouroboros') {
     playSound('serpent');
     const target = fighters[1 - owner];
@@ -287,27 +565,35 @@ function abilityEffect(fighter, strike) {
     const distance = clamp((target.x - release) * face - 101, 0, 360);
     hazards.push({ type: 'ouroboros', owner, x: release, y: floor, face, life: 1.65, age: 0, phaseTime: 0,
       goal: clamp(release + face * distance, stageBounds.left, stageBounds.right),
-      phase: 'fling', color: '#ffac57', touched: false });
+      phase: 'fling', color: '#ffac57', touched: false, attempt });
   } else if (move.spawn === 'anchor') {
     playSound('anchor');
-    const release = fighter.x + face * 53;
-    hazards.push({ type: 'anchor', owner, x: release, start: release, y: fighter.y - 85, face,
-      life: .62, color, settled: false });
+    const end = face > 0 ? stageBounds.right : stageBounds.left;
+    const release = clamp(fighter.x + face * 15, stageBounds.left, stageBounds.right);
+    const distance = Math.abs(end - release);
+    const speed = Math.max(1120, distance / .9);
+    hazards.push({ type: 'anchor', owner, x: release, end, speed, y: fighter.y - 81, face,
+      life: distance / speed + .1, color, settled: false, attempt });
+  } else if (move.spawn === 'rage') {
+    fighter.rageCharge = 0;
+    fighter.rageUntil = combatTime + move.duration;
+    playSound('rage');
+    effects.push({ x: fighter.x, y: fighter.y - 76, face, color: '#f48a58', life: .25, pulse: true });
   } else if (move.spawn === 'arthur') {
-    playSound('arthur');
+    playSound(strike.raging ? 'arthurRage' : 'arthur');
     hazards.push({ type: 'arthur', owner, x, start: x, y: floor, face,
-      life: 1.01, wait: .11, gait: 0, color: '#f5bc79', settled: false });
+      life: 1.01, wait: .11, gait: 0, color: '#f5bc79', settled: false, attempt, raging: strike.raging });
   } else if (move.spawn === 'portal') {
     playSound('stone');
     hazards.push({ type: 'portal', owner, x: clamp(fighter.x + face * 214, stageBounds.left, stageBounds.right),
-      y: floor, face, life: .64, age: 0, radius: 48, color: '#b88aff', touched: false });
+      y: floor, face, life: .64, age: 0, radius: 48, color: '#b88aff', touched: false, attempt });
   } else if (move.spawn === 'blink') {
     blinkFighter(fighter, strike);
   } else {
     playSound('mire');
     for (let index = 0; index < 5; index++) {
       hazards.push({ type: 'summon', owner, x: x - face * index * 17, y: floor, life: 2.8,
-        wait: index * .16, face, color: '#a9dbca', gait: index * .9 });
+        wait: index * .16, face, color: '#a9dbca', gait: index * .9, attempt });
     }
   }
   showLines([[owner, ability.name]], .92);
@@ -322,7 +608,7 @@ function emitHiccup(fighter, strike) {
   const x = fighter.x + strike.face * (pulse % 2 ? 18 : 29);
   const y = fighter.y - (pulse % 2 ? 116 : 127);
   hazards.push({ type: 'hiccup', owner: fighter.index, x, y, angles, radius: 5,
-    speed: 740 + jitter(106), range: hiccupRange, life: .77, touched: false, color: '#e8a7f8' });
+    speed: 740 + jitter(106), range: hiccupRange, life: .77, touched: false, color: '#e8a7f8', attempt: strike.attempt });
   if (!pulse) showLines([[fighter.index, strike.ability.name]], 1.05);
   effects.push({ x, y, color: '#f5cbff', face: strike.face, life: .22, pulse: true });
   fighter.knock -= strike.face * 42;
@@ -330,29 +616,41 @@ function emitHiccup(fighter, strike) {
   playSound(pulse === 1 ? 'hiccupLow' : 'hiccup');
 }
 
-function strikeHit(fighter, other, dt) {
+function advanceStrike(fighter, dt) {
   const strike = fighter.strike;
   if (!strike) return;
-  const { move, face } = strike;
+  const { move } = strike;
   strike.elapsed += dt;
   if (move.cat && !strike.catCue && strike.elapsed >= move.startup) {
     playSound('cat' + move.cat);
     strike.catCue = true;
   }
-  if (strike.elapsed >= move.startup + move.active + move.recovery) fighter.strike = null;
+  if (strike.linkTarget && strike.elapsed >= strike.followUpUntil) closeCombo(strike);
+  if (strike.elapsed >= move.startup + move.active + move.recovery) {
+    if (strike.comboTarget && !strike.landed) openRecoveryWindow(strike.comboTarget);
+    battleTelemetry.finishSeries(strike, fighter.index);
+    fighter.strike = null;
+    discardComboBuffer(fighter);
+  }
+}
+
+function strikeHit(fighter, other) {
+  const strike = fighter.strike;
+  if (!strike) return;
+  const { move, face } = strike;
   if (move.spawn === 'hiccup') {
     const pulse = strike.pulses ?? 0;
     if (pulse < 3 && strike.elapsed >= move.startup + pulse * hiccupBeat) emitHiccup(fighter, strike);
     return;
   }
-  if (strike.landed || strike.elapsed < move.startup || strike.elapsed >= move.startup + move.active) return;
-  if (move.projectile || move.spawn) {
+  if (strike.landed || strikePhase(strike) !== 'active') return;
+  if (!isContactMove(move)) {
     abilityEffect(fighter, strike);
     strike.landed = true;
     return;
   }
-  if (strike.ability && !strike.announced) {
-    showLines([[fighter.index, strike.ability.name]], .80);
+  if (!strike.announced && (strike.ability || (strike.combo && move.visual))) {
+    if (strike.ability) showLines([[fighter.index, strike.ability.name]], .80);
     strike.announced = true;
     if (move.pose === 'verdict') {
       playSound('verdict');
@@ -360,24 +658,28 @@ function strikeHit(fighter, other, dt) {
         face, life: .22, pulse: true });
     } else if (move.visual === 'shag' || move.visual === 'shoulder') {
       playSound('shag');
+    } else if (move.visual === 'hiccup' || move.visual === 'serpent') {
+      playSound(move.visual === 'hiccup' ? 'hiccupLow' : 'serpentFire');
+      effects.push({ x: fighter.x + face * 42, y: fighter.y - move.height, face,
+        color: fighter.model.spark, life: .24, pulse: true });
     } else if (move.visual === 'feedback') {
       playSound('stageFeedback');
       effects.push({ x: fighter.x + face * 37, y: fighter.y - move.height, face, reach: move.reach - 37,
         color: fighter.model.spark, life: .27, feedback: true });
     } else if (move.visual === 'microphone') playSound('micLift');
   }
-  if (other.downed || (move.groundOnly && !grounded(other)) || (move.throw && (!grounded(other) || other.backstep > 0))) return;
+  const attack = meleeHitbox(fighter, strike);
+  if (!attack) return;
   const target = hurtbox(other);
-  const near = fighter.x + face * 12;
-  const far = fighter.x + face * move.reach;
-  const y = fighter.y - move.height;
-  if ((other.x - fighter.x) * face <= 0 ||
-    Math.max(near, far) < target.left || Math.min(near, far) > target.right) return;
-  if (move.level === 'high' && other.crouch) return;
-  if (y + move.band < target.top || y - move.band > target.bottom) return;
+  strike.contactResult = meleeMissReason(fighter, other, strike, attack, target);
+  if (strike.contactResult) return;
+  const contact = hurtboxContact(target, attack);
+  if (!contact) {
+    strike.contactResult = 'Удар прошёл мимо силуэта';
+    return;
+  }
   strike.landed = true;
-  return { target: other, move, face, x: face === 1 ? target.left : target.right,
-    y: clamp(y, target.top, target.bottom), color: fighter.model.spark, source: fighter, strike };
+  return { target: other, move, face, ...contact, color: fighter.model.spark, source: fighter, strike };
 }
 
 function flyProjectiles(dt, hits) {
@@ -393,11 +695,11 @@ function flyProjectiles(dt, hits) {
     shot.x = travelling ? from + shot.face * step : shot.end;
     if (!inArena(shot.x)) return false;
     const target = fighters[1 - shot.owner];
-    const width = target.model.width * .74 + 10;
-    if (Math.min(from, shot.x) > target.x + width || Math.max(from, shot.x) < target.x - width) return travelling;
     if (shot.move.level === 'high' && target.crouch) return travelling;
-    if (shot.y < bodyTop(target) - (shot.move.projectileBand ?? 8) || shot.y > target.y + 2) return travelling;
-    hits.push({ target, move: shot.move, face: shot.face, x: shot.x, y: shot.y, color: shot.color });
+    const band = shot.move.projectileBand ?? 8;
+    const contact = hurtboxInBand(target, Math.min(from, shot.x) - 10, Math.max(from, shot.x) + 10, shot.y - band, shot.y + band);
+    if (!contact) return travelling;
+    hits.push({ target, move: shot.move, face: shot.face, ...contact, color: shot.color, attempt: shot.attempt, owner: shot.owner });
     return false;
   });
 }
@@ -421,13 +723,13 @@ function moveOuroboros(hazard, target, dt, hits) {
     playSound('serpentFire');
   }
   if (hazard.phase === 'fire' && !hazard.touched) {
-    const box = hurtbox(target);
     const start = hazard.x + hazard.face * 32;
     const end = start + hazard.face * 196 * Math.min(1, hazard.phaseTime / .11);
     const y = hazard.y - 49;
-    if (Math.max(start, end) >= box.left && Math.min(start, end) <= box.right && box.bottom >= y - 10 && box.top <= y + 10) {
+    const contact = hurtboxInBand(target, Math.min(start, end), Math.max(start, end), y - 10, y + 10);
+    if (contact) {
       hazard.touched = true;
-      hits.push({ target, move: serpentHit, face: hazard.face, x: target.x, y, color: hazard.color });
+      hits.push({ target, move: serpentHit, face: hazard.face, ...contact, color: hazard.color, attempt: hazard.attempt, owner: hazard.owner });
     }
   }
   return hazard.phase !== 'fire' || hazard.phaseTime < .31;
@@ -437,40 +739,51 @@ function moveHiccup(wave, target, dt, hits) {
   const previous = wave.radius;
   wave.radius = Math.min(wave.range, wave.radius + wave.speed * dt);
   if (wave.touched) return;
-  const box = hurtbox(target);
-  const dx = target.x - wave.x;
-  for (const height of [.13, .43, .73, .94]) {
-    const y = box.top + (box.bottom - box.top) * height;
-    const dy = y - wave.y;
-    const distance = Math.hypot(dx, dy);
-    if (distance > wave.range || distance + 19 < previous || distance - 19 > wave.radius) continue;
-    const angle = Math.atan2(dy, dx);
-    const inArc = wave.angles.some((direction, index) =>
-      Math.abs(Math.atan2(Math.sin(angle - direction), Math.cos(angle - direction))) <= (index < 4 ? .19 : .23));
-    if (inArc) {
-      wave.touched = true;
-      hits.push({ target, move: hiccupHit, face: dx < 0 ? -1 : 1, x: target.x, y, color: wave.color });
-      break;
+  const body = hurtbox(target);
+  const nearX = clamp(wave.x, body.left, body.right);
+  const nearY = clamp(wave.y, body.top, body.bottom);
+  if (Math.hypot(nearX - wave.x, nearY - wave.y) > wave.radius + 19) return;
+  for (const row of body.rows) {
+    const { left, right, top, bottom } = spriteRect(body, row);
+    for (const column of [.1, .5, .9]) {
+      const point = silhouettePoint(body, left + (right - left) * column, (top + bottom) / 2);
+      const dx = point.x - wave.x;
+      const dy = point.y - wave.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance > wave.range || distance + 19 < previous || distance - 19 > wave.radius) continue;
+      const angle = Math.atan2(dy, dx);
+      const inArc = wave.angles.some((direction, index) =>
+        Math.abs(Math.atan2(Math.sin(angle - direction), Math.cos(angle - direction))) <= (index < 4 ? .19 : .23));
+      if (inArc) {
+        wave.touched = true;
+        hits.push({ target, move: hiccupHit, face: dx < 0 ? -1 : 1, ...point, color: wave.color, attempt: wave.attempt, owner: wave.owner });
+        return;
+      }
     }
   }
 }
 
 function moveAnchor(thread, target, dt, hits) {
   if (thread.settled) {
-    thread.x = target.x;
+    if (thread.bound) {
+      thread.x = target.x;
+      thread.y = target.y - 81;
+    }
     return true;
   }
   const previous = thread.x;
-  thread.x = thread.start + thread.face * Math.min(290, Math.abs(previous - thread.start) + 580 * dt);
-  const box = hurtbox(target);
-  if (Math.max(previous, thread.x) + 10 >= box.left && Math.min(previous, thread.x) - 10 <= box.right &&
-    thread.y + 13 >= box.top && thread.y - 13 <= box.bottom) {
-    thread.x = target.x;
+  const distance = Math.abs(thread.end - previous);
+  thread.x += thread.face * Math.min(distance, thread.speed * dt);
+  const contact = hurtboxInBand(target, Math.min(previous, thread.x) - 10, Math.max(previous, thread.x) + 10,
+    thread.y - 13, thread.y + 13);
+  if (contact) {
+    thread.x = contact.x;
     thread.settled = true;
-    thread.life = target.guard && target.face === -thread.face ? .12 : .30;
-    hits.push({ target, move: anchorHit, face: thread.face, x: target.x, y: thread.y, color: thread.color });
+    thread.life = .10;
+    hits.push({ target, move: anchorHit, face: thread.face, ...contact, color: thread.color, attempt: thread.attempt,
+      owner: thread.owner, thread });
   }
-  return thread.settled || (Math.abs(thread.x - thread.start) < 290 && inArena(thread.x));
+  return thread.settled || distance > thread.speed * dt;
 }
 
 function moveArthur(cat, target, dt, hits) {
@@ -478,14 +791,15 @@ function moveArthur(cat, target, dt, hits) {
   cat.wait = Math.max(0, cat.wait - dt);
   if (cat.wait > 0) return true;
   const previous = cat.x;
-  cat.x += cat.face * 362 * dt;
-  cat.gait += dt * 19;
-  const box = hurtbox(target);
-  if (Math.max(previous, cat.x) + 14 >= box.left && Math.min(previous, cat.x) - 14 <= box.right &&
-    box.bottom >= floor - 32 && box.top <= floor - 9) {
+  cat.x += cat.face * (cat.raging ? 395 : 362) * dt;
+  cat.gait += dt * (cat.raging ? 24 : 19);
+  const contact = hurtboxInBand(target, Math.min(previous, cat.x) - 14, Math.max(previous, cat.x) + 14,
+    floor - 32, floor - 9);
+  if (contact) {
     cat.settled = true;
     cat.life = .18;
-    hits.push({ target, move: arthurHit, face: cat.face, x: target.x, y: floor - 27, color: cat.color });
+    hits.push({ target, move: cat.raging ? ragingArthurHit : arthurHit, face: cat.face, ...contact,
+      color: cat.color, attempt: cat.attempt, owner: cat.owner });
   }
   return cat.settled || (inArena(cat.x) && Math.abs(cat.x - cat.start) <= 318);
 }
@@ -495,10 +809,10 @@ function movePortal(portal, target, dt, hits) {
   portal.age += dt;
   if (portal.age < portalWarmup || portal.touched || before >= portalWarmup + portalActive) return;
   if (before < portalWarmup) playSound('rift');
-  const box = hurtbox(target);
-  if (box.left > portal.x + portal.radius || box.right < portal.x - portal.radius || box.bottom < floor - 51) return;
+  const contact = hurtboxInBand(target, portal.x - portal.radius, portal.x + portal.radius, floor - 51, floor + 3);
+  if (!contact) return;
   portal.touched = true;
-  hits.push({ target, move: portalHit, face: portal.face, x: target.x, y: floor - 28, color: portal.color });
+  hits.push({ target, move: portalHit, face: portal.face, ...contact, color: portal.color, attempt: portal.attempt, owner: portal.owner });
 }
 
 function flyHazards(dt, hits) {
@@ -524,8 +838,10 @@ function flyHazards(dt, hits) {
     if (hazard.type === 'cloud') {
       hazard.age += dt;
       hazard.radius = 31 + 64 * Math.min(1, hazard.age / .70);
-      if (!hazard.wait && Math.abs(target.x - hazard.x) <= hazard.radius + target.model.width * .42 && target.y >= floor - 53) {
-        hits.push({ target, move: cloudHit, face: hazard.face, x: target.x, y: floor - 30, color: hazard.color });
+      const contact = !hazard.wait && hurtboxInBand(target, hazard.x - hazard.radius, hazard.x + hazard.radius,
+        floor - 53, floor + 3);
+      if (contact) {
+        hits.push({ target, move: cloudHit, face: hazard.face, ...contact, color: hazard.color, attempt: hazard.attempt, owner: hazard.owner });
         hazard.wait = .45;
       }
       return true;
@@ -536,24 +852,42 @@ function flyHazards(dt, hits) {
     hazard.face = face;
     hazard.x += face * Math.min(Math.abs(delta), 254 * dt);
     hazard.gait += dt * 15;
-    if (Math.abs(delta) > 31 || target.y < floor - 49) return true;
-    hits.push({ target, move: summonHit, face, x: target.x, y: floor - 32, color: hazard.color });
+    const contact = hurtboxInBand(target, hazard.x - 31, hazard.x + 31, floor - 49, floor + 3);
+    if (!contact) return true;
+    hits.push({ target, move: summonHit, face, ...contact, color: hazard.color, attempt: hazard.attempt, owner: hazard.owner });
     return false;
   });
 }
 
-function applyHit({ target, move, face, x, y, color, source, strike }) {
-  if (!target.hp || target.downed) return;
-  const independent = strike && !strike.ability && !move.throw && strike.depth === 1;
-  if (independent && (combatTime < target.escapeUntil || (target.backstep > .071 && move.level !== 'low'))) {
+function applyHit({ target, move, face, x, y, color, source, strike, released, owner, thread, attempt = strike?.attempt }) {
+  if (activeThrow || !target.hp || target.downed) return;
+  const recovering = target.breakoutPending || combatTime < target.escapeUntil;
+  const evading = !move.throw && move.level !== 'low' && target.backstep > .071;
+  if (recovering || evading) {
+    if (strike) strike.contactResult = recovering ? 'Окно для выхода' : 'Соперник уклонился';
     effects.push({ x, y, color: '#e1d6a2', life: .17, guard: true, face });
+    battleTelemetry.contact(target, attempt, strike, recovering ? 'escape' : 'evade', 0, target.hp, target.hp, face);
+    return;
+  }
+  if (move.pose === 'throw-grab' && !released) {
+    startGrapple({ target, move, face, x, y, color, source, strike });
     return;
   }
   const guarded = !move.throw && target.guard && target.face === -face &&
     (move.level !== 'low' || target.crouch) && (move.level !== 'overhead' || !target.crouch);
-  const damage = guarded ? (move.chip ?? (move.projectile ? 2 : 0)) : move.damage;
-  const dealt = Math.min(damage, target.hp);
-  target.hp = Math.max(guarded ? 1 : 0, target.hp - damage);
+  const heavy = isHeavyStrike(move);
+  if (strike) strike.contactResult = guarded ? 'Блок' : 'Попадание';
+  const attacker = source ?? (owner === undefined ? null : fighters[owner]);
+  const multiplier = !move.fixedDamage && rageActive(attacker) ? attacker.rageMove.damageMultiplier : 1;
+  const damage = guarded ? (move.chip ?? (move.projectile ? 2 : 0)) :
+    Math.min(move.seriesDamageLimit ?? Infinity, Math.round(move.damage * multiplier));
+  const before = target.hp;
+  if (!target.invulnerable) target.hp = Math.max(guarded ? 1 : 0, target.hp - damage);
+  const hpAfterDamage = target.hp;
+  const dealt = target.invulnerable ? damage : before - hpAfterDamage;
+  if (!guarded && target.rageMove && !rageActive(target)) {
+    target.rageCharge = Math.min(target.rageMove.damageThreshold, target.rageCharge + dealt);
+  }
   const restored = !target.hp && target.model.reviveHealth && !revived[target.index];
   if (restored) {
     revived[target.index] = true;
@@ -562,24 +896,30 @@ function applyHit({ target, move, face, x, y, color, source, strike }) {
     effects.push({ x: target.x, y: target.y - 63, color: '#b3edd0', life: .64, guard: false, face, revive: true });
     playSound('revive');
   }
-  const pressure = independent ? target.pressure : null;
-  const next = independent && source.buffer[0];
-  const enteringSeries = next && !next.down && !next.ability && strike.routes.some(route => route.input[1] === next.key);
-  const repeating = !guarded && pressure && pressure.move === move && pressure.owner === source.index &&
-    combatTime - pressure.time < .91 && !enteringSeries;
-  if (independent && !guarded) {
-    target.pressure = { move, owner: source.index, time: combatTime };
-  } else if (guarded || strike?.depth > 1) target.pressure = null;
+  let pressureEnds = false;
+  if (!guarded && !thread && !(strike?.depth > 1)) {
+    const previous = target.pressure;
+    const hits = previous && combatTime - previous.time <= pressureInterval ? previous.hits + 1 : 1;
+    pressureEnds = hits >= 3;
+    target.pressure = { hits, time: combatTime };
+  }
+  if (!guarded && (pressureEnds || move.finisher || released)) openRecoveryWindow(target);
   if (strike && !guarded) {
     strike.dealt += dealt;
-    strike.connected = !repeating;
+    strike.connected = !pressureEnds;
+    if (strike.routes.length && strike.connected) {
+      strike.linkTarget = target;
+      strike.followUpUntil = strike.elapsed + seriesLinkWindow;
+    }
     if (strike.depth > 1 && !restored) {
       showLines([[source.index, strike.combo.name + ' · ' + strike.depth +
-        (strike.depth > 4 ? ' ударов' : ' удара') + ' · ' + strike.dealt + ' HP']], .88);
+        (strike.depth > 4 ? ' ударов' : ' удара') + (target.invulnerable ? '' : ' · ' + strike.dealt + ' HP')]], .88);
     } else if (strike.ability?.hitLines?.[target.model.id] && !restored) {
       showLines([[source.index, strike.ability.hitLines[target.model.id]]], .95);
     }
   }
+  battleTelemetry.contact(target, attempt, strike, guarded ? 'block' : 'hit', dealt, before, hpAfterDamage, face);
+  if (strike?.completedRoute) battleTelemetry.finishSeries(strike, source.index);
   target.flash = .12;
   const airborne = !grounded(target);
   const reaction = guarded ? 'guard' : move.grip ? 'grabbed' : move.knockdown ? 'trip' : move.launch || airborne ? 'launch' : 'body';
@@ -591,33 +931,37 @@ function applyHit({ target, move, face, x, y, color, source, strike }) {
   if (move.hazard) {
     if (!guarded && move.force) target.knock = face * move.force;
   } else {
-    const linking = strike?.routes.length && strike.connected && !guarded;
+    const linking = strike?.linkTarget && !source.exhausted && source.stamina >= seriesEnergy[strike.depth + 1];
     const pinned = face > 0 ? stageBounds.right - target.x < 32 : target.x - stageBounds.left < 32;
-    target.knock = face * (move.pull && !guarded ? -move.pull : move.force * (guarded ? .34 : linking ? .52 : 1));
-    target.stun = repeating ? .075 : guarded ? .08 : move.knockdown ? .41 : move.launch ? .32 :
-      linking ? .30 : (move.hitStun ?? (move.finisher ? .24 : .18));
+    target.knock = face * move.force * (guarded ? .34 : linking ? .52 : 1);
+    const hitStun = move.hitStun ?? (move.finisher ? .20 : heavy ? .165 : .12);
+    target.stun = guarded ? .078 : move.knockdown ? .37 : move.launch ? .285 :
+      pressureEnds ? .073 : strike?.depth > 1 ? .155 : Math.min(hitStun, move.grip ? .34 : .20);
     target.guardStun = guarded;
-    if (source && pinned && (!linking || guarded)) source.knock = -face * (repeating ? 325 : guarded ? 164 : 224);
-    if (repeating) {
-      target.escapeUntil = combatTime + .45;
-      if (!restored) showLines([[target.index, 'Окно для выхода']], .55);
-    }
+    if (source && pinned && !linking) source.knock = -face * (pressureEnds ? 325 : guarded ? 164 : 224);
     target.strike = null;
+    discardComboBuffer(target);
     target.backstep = 0;
     if (!guarded) target.takeoff = 0;
     if (!guarded && (move.launch || move.knockdown)) {
+      if (target.anchorBind) target.anchorBind.pull = 0;
       target.vy = -(move.launch ?? 205);
       target.roll = 0;
-      target.airX = face * (move.knockdown ? 84 : clamp(move.force * .68, 115, 215));
+      target.airX = face * (move.throwSpeed ?? (move.knockdown ? 84 : clamp(move.force * .68, 115, 215)));
       target.crouch = false;
       target.jumping = false;
       target.landing = 0;
     }
-    hitStop = Math.max(hitStop, guarded || move.visual === 'hiccup' ? .024 : .042);
-    shake = guarded ? 2 : move.damage > 15 ? 8 : 4;
+    hitStop = Math.max(hitStop, guarded || move.visual === 'hiccup' ? .024 : heavy ? .068 : .037);
+    shake = guarded ? 2 : heavy ? 7 : 3;
+  }
+  if (thread && !guarded && target.hp && !target.anchorBind) {
+    thread.bound = true;
+    thread.life = bindAnchor(target, attacker, face) + .13;
+    showLines([[target.index, 'Под гипнозом']], anchorHypnosis);
   }
   effects.push({ x, y, color: guarded ? '#d5efec' : color, life: .22, guard: guarded, face, pulse: Boolean(move.visual) });
   playSound(guarded ? (target.crouch ? 'blockLow' : 'block') : move.knockdown ? 'trip' :
-    move.launch ? 'launcher' : move.damage > 15 ? 'heavy' : 'light');
+    move.launch ? 'launcher' : move.pose === 'headbutt' ? 'headbutt' : heavy ? 'heavy' : 'light');
   if (!guarded && !move.hazard) playFighterReaction(target, reaction, strike?.depth ?? 1);
 }

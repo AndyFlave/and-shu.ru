@@ -1,0 +1,91 @@
+'use strict';
+
+registerFighter({
+  id: 'katyukha', art: 'katyukha-heavy', name: 'Катюха', line: 'Поехали домой, в Сямжу.',
+  lore: 'Королева Сямжи. В деревне выработала стальной хват. Удерживает все 37 душ Никитоса. Артура помнит и в бою.',
+  heightCm: 170, weightKg: 95,
+  armLengthCm: 71, legLengthCm: 88,
+  style: 'Тяжёлая стойка пауэрлифтера, медленнее замах и сильнее удар. Артур поддерживает её в каждой серии.',
+  specialName: 'Якорь ×37 · Ярость стального хвата',
+  specialPoses: ['anchor', 'verdict'],
+  speed: 219, airSpeed: 358, jump: 664, width: 28, height: 150, spark: '#f1a08f', throwStyle: 'hip',
+  moves: buildNormals({
+    highPunch: { startup: .123, recovery: .195, reach: 99, damage: 10, force: 154 },
+    lowPunch: { startup: .109, recovery: .185, damage: 9, force: 133, reach: 91, height: 111 },
+    highKick: { startup: .219, recovery: .28, reach: 133, damage: 16, force: 275 },
+    lowKick: { startup: .17, recovery: .23, damage: 13, force: 187, reach: 127, height: 24 },
+    upper: { startup: .205, damage: 22, launch: 485 },
+    crouchPunch: { startup: .145, damage: 11, reach: 76, height: 75 },
+    knee: { startup: .156, damage: 13, reach: 62, height: 72 },
+    crouchKick: { startup: .187, damage: 16, reach: 108, height: 22 },
+    trip: { startup: .169, damage: 15, force: 245, reach: 150, height: 25 },
+    airPunch: { startup: .098, damage: 11 },
+    airKick: { startup: .12, damage: 14 },
+    flipPunch: { startup: .10, damage: 12 },
+    flipKick: { startup: .12, damage: 15 }
+  }),
+  abilities: [
+    {
+      name: 'Якорь ×37', input: ['down', 'forward', 'lowPunch'],
+      description: 'Нити летят до края арены. При попадании Катюха притягивает соперника вплотную и лишает его управления на 1 секунду. Блок и уклонение срывают захват. Перезарядка 7 секунд.',
+      move: { pose: 'anchor', startup: .39, active: .09, recovery: .40, spawn: 'anchor', cooldown: 7 }
+    },
+    {
+      name: 'Ярость стального хвата', input: ['back', 'down', 'highPunch'],
+      description: 'После 34 HP накопленного урона вне блока Катюха может войти в ярость. На 4 секунды урон выше на 20%, скорость ходьбы и бега выше на 15%. Кнопка блока превращается в удар головой.',
+      move: { pose: 'verdict', startup: .23, active: .08, recovery: .20, spawn: 'rage', cooldown: .7,
+        damageThreshold: 34, duration: 4, damageMultiplier: 1.20, speedMultiplier: 1.15,
+        headbutt: { pose: 'headbutt', startup: .17, active: .085, recovery: .25, reach: 78, reachLimb: 'fixed',
+          height: 110, band: 25, damage: 10, force: 190, level: 'mid', travel: 12 },
+        combos: [
+          {
+            name: 'Лбом о порог', input: ['headbutt', 'lowPunch', 'lowKick'],
+            description: 'Катюха бьёт лбом, добавляет кулаком по корпусу, а Артур валит соперника ударом по ногам.',
+            finish: { knockdown: true }, catSteps: { 3: 'swipe' }
+          },
+          {
+            name: 'Артур, фас!', input: ['lowKick', 'headbutt', 'highPunch', 'highKick'],
+            description: 'Лоу-кик открывает удар лбом и кулаком, после чего взъерошенный Артур подбрасывает соперника в прыжке.',
+            finish: { launch: 390 }, catSteps: { 4: 'leap' }
+          }
+        ] }
+    },
+    {
+      name: 'След Артура', input: ['down', 'back', 'highKick'],
+      description: 'Рыжий Артур пробегает по земле и бьёт снизу. В ярости он взъерошивается, бежит чуть быстрее и снимает 20 HP вместо 16. Спасают прыжок или нижний блок.',
+      move: { pose: 'cast', startup: .41, active: .09, recovery: .39, spawn: 'arthur', cooldown: 2.10 }
+    },
+    {
+      name: 'Домой, в Сямжу', input: ['back', 'forward', 'lowKick'],
+      description: 'Катюха шагает вперёд и сбивает соперника ладонью. Удар работает вблизи и блокируется.',
+      move: { pose: 'verdict', startup: .245, active: .098, recovery: .42, reach: 101, height: 83, band: 29,
+        damage: 20, force: 300, travel: 62, knockdown: true, visual: 'verdict', cooldown: 1.08 }
+    },
+    {
+      name: 'Захват за яйца', input: ['down', 'down', 'highPunch'], onlyAgainst: 'nikitos',
+      unavailableMessage: 'Приём работает только против Никитоса',
+      description: 'Только против Никитоса. Захват в упор проходит через блок и заставляет его согнуться. Прыжок и шаг назад спасают.',
+      move: { pose: 'grabLow', startup: .285, active: .087, recovery: .47, reach: 64, height: 65, band: 23,
+        damage: 18, force: 225, hitStun: .38, throw: true, grip: true, cooldown: 1.9 }
+    }
+  ],
+  combos: [
+    series('Слово и дело', 'XY', 'После кулака Артур прыгает в корпус.', { force: 329 }, { 2: 'leap' }),
+    series('Шаг с порога', 'AB', 'После удара Артур подбивает ноги лапой.', { knockdown: true, force: 266 }, { 2: 'swipe' }),
+    series('Королевская тройка', 'XBY', 'Артур сближается по земле и завершает связку прыжком.', { launch: 352 }, { 2: 'dash', 3: 'leap' }),
+    series('Последнее слово', 'AYX', 'Артур прыгает через руку Катюхи и бьёт лапой по ногам.', { knockdown: true }, { 2: 'leap', 3: 'swipe' }),
+    series('След на снегу', 'BXX', 'После низкого удара Артур цепляет ногу лапой и сбивает перекатом.', { knockdown: true }, { 2: 'swipe', 3: 'roll' }),
+    series('Знак Артура', 'YAY', 'Кот пробегает вперёд и добивает в прыжке.', { launch: 344 }, { 2: 'dash', 3: 'leap' }),
+    series('По швам', 'BAAX', 'Удар лапой открывает продолжение, в конце Артур сбивает с ног.', { knockdown: true }, { 2: 'swipe', 4: 'roll' }),
+    series('Сямжинский приговор', 'YBXY', 'Артур перекатывается, пробегает и подбрасывает в прыжке.', { launch: 423 }, { 2: 'roll', 3: 'dash', 4: 'leap' }),
+    series('До порога', 'XABY', 'Кот пробегает вперёд, подбивает ноги и прыгает в корпус.', { launch: 415 }, { 2: 'dash', 3: 'swipe', 4: 'leap' }),
+    series('Вся Сямжа', 'BYXAY', 'Артур начинает перекатом, попадает в прыжке и уводит ноги последней лапой.', { knockdown: true, force: 343 }, { 2: 'roll', 3: 'leap', 5: 'swipe' }),
+    series('Сорок без трёх', 'YXABA', 'Артур прыгает и цепляет лапой, Катюха завершает серию силовым подхватом.', { pose: 'verdict', visual: 'verdict', height: 92, band: 32, launch: 470, force: 276 }, { 2: 'leap', 4: 'swipe' })
+  ],
+  finisher: {
+    name: 'Тридцать семь нитей', input: ['forward', 'down', 'lowPunch'],
+    description: 'Катюха поднимает соперника на нитях душ. Артур прыгает, перерезает их, и соперник падает.',
+    duration: 3.02, beats: [[.2, 'anchor'], [.55, 'catleap'], [.68, 'catswipe'], [.87, 'fall']],
+    animation: 'thread'
+  }
+});

@@ -3,12 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "nuxt build",
+    "build": "yarn typecheck:game && nuxt build",
     "dev": "nuxt dev",
-    "generate": "nuxt generate",
+    "generate": "yarn typecheck:game && nuxt generate",
     "preview": "nuxt preview",
     "test": "node --test",
-    "typecheck": "nuxt typecheck",
+    "typecheck": "yarn typecheck:game && nuxt typecheck",
+    "typecheck:game": "tsc -p games/meh-na-meh/tsconfig.json",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {

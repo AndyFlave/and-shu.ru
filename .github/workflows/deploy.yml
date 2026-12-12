@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
+      - name: Run tests
+        run: yarn test
+
       - name: Generate static site
         run: yarn generate
 

@@ -1,0 +1,210 @@
+'use strict';
+
+const botAttackKeys = ['highPunch','lowPunch','highKick','lowKick','headbutt'];
+const botComboCost = [0,0,12,28,48,72];
+const botComboDamageScale = [1,.83,.70,.61,.52];
+const botStyles = {
+  pressure: { spacing: .73, reserve: 32, reaction: .105, risk: 1.08, retreat: .42 },
+  neutral: { spacing: .83, reserve: 38, reaction: .123, risk: 1, retreat: .59 },
+  spacing: { spacing: .92, reserve: 44, reaction: .135, risk: .94, retreat: .73 }
+};
+
+function createFightingBot(style, random) {
+  const profile = botStyles[style] ?? botStyles.neutral;
+  return {
+    profile, random, nextAction: .12 + random()*.16, nextDash: 0, nextJump: 0,
+    threat: null, threatReady: 0, sentLink: null, route: null,
+    attacks: [], combos: [], seenThreats: [], guards: [], lastGuardedStrike: null
+  };
+}
+
+function rememberBotChoice(history, id, family, time) {
+  history.push({ id, family, time });
+  if (history.length > 10) history.shift();
+}
+
+function botRepetition(history, id, family, time) {
+  const recent = history.filter(choice => time - choice.time < 3.2);
+  const repeats = recent.filter(choice => choice.id === id).length;
+  const similar = recent.filter(choice => choice.family === family).length;
+  return Math.min(15, repeats * 3.2 + (recent.at(-1)?.id === id ? 4.5 : 0) + Math.max(0, similar - 1) * 1.15);
+}
+
+function botComboValue(view, route, depth, dealt) {
+  const cost = botComboCost[route.input.length] - botComboCost[depth];
+  if (view.exhausted || cost>view.energy) return -Infinity;
+  let damage = dealt;
+  for (let index=depth;index<route.input.length;index++) {
+    const key = route.input[index];
+    const base = view.attacks[key]?.damage ?? 8;
+    const finish = index===route.input.length-1 ? route.finish?.damage : undefined;
+    const assist = view.assistDamage[route.catSteps?.[index+1]];
+    damage += Math.max(3,Math.round((finish??assist??base)*botComboDamageScale[index]*view.damageMultiplier));
+  }
+  const extra = Math.min(38,damage)-dealt;
+  const lethal = extra>=view.rivalHp ? 14 : 0;
+  const ender = route.finish?.launch || route.finish?.knockdown ? 2 : 0;
+  const efficiency = Math.max(.085,.20-view.energy*.0012);
+  return Math.min(extra,view.rivalHp)+lethal+ender-cost*efficiency;
+}
+
+function botFollowUp(bot, view) {
+  const { strike } = view;
+  if (!strike?.confirmed || !strike.routes.length || strike.token===bot.sentLink || view.queued) return null;
+  const candidates = strike.routes
+    .map(route=>({
+      route,
+      value:botComboValue(view,route,strike.depth,strike.damage) -
+        botRepetition(bot.combos,route.name,route.input.length,view.time) * .68
+    }))
+    .filter(option=>Number.isFinite(option.value))
+    .sort((a,b)=>b.value-a.value);
+  const option = candidates.find(({route})=>route===bot.route) ?? candidates[0];
+  if (!option) return null;
+  bot.route = option.route;
+  bot.sentLink = strike.token;
+  if (strike.depth === 1) rememberBotChoice(bot.combos, option.route.name, option.route.input.length, view.time);
+  return {keys:[option.route.input[strike.depth]]};
+}
+
+function botDefend(bot, view) {
+  const { threat,time,gap,room,energy,canGuard,ready,raging } = view;
+  if (threat?.token!==bot.threat) {
+    bot.threat=threat?.token;
+    const repetition = threat?.kind ? botRepetition(bot.seenThreats,threat.kind,threat.level,time) : 0;
+    bot.threatReady=time+Math.max(.055,bot.profile.reaction+bot.random()*.045-repetition*.003);
+    if (threat?.kind) rememberBotChoice(bot.seenThreats,threat.kind,threat.level,time);
+  }
+  if (view.airCover && canGuard && !raging && !threat?.unblockable &&
+      (!threat || threat.eta <= .18)) {
+    return {block:true,down:threat?.level==='low',cancel:true};
+  }
+  if (!threat || time<bot.threatReady || threat.eta>.155) return null;
+  const canDash=ready && room>65 && energy>=24 && time>=bot.nextDash;
+  const canJump=ready && time>=bot.nextJump && threat.eta>.08;
+  if (canDash && threat.level!=='low' && (threat.unblockable || raging ||
+      (gap>81 && energy>=bot.profile.reserve && bot.random()<bot.profile.retreat*.45))) {
+    bot.nextDash=time+.48;
+    return {backstep:true,cancel:true};
+  }
+  if (canJump && (threat.unblockable || (threat.level==='low' && (raging || threat.projectile && bot.random()<.54)))) {
+    bot.nextJump=time+.7;
+    return {keys:[room<75?'forward':'back','up'],spacing:0,cancel:true};
+  }
+  if (canGuard && !raging && !threat.unblockable) return {block:true,down:threat.level==='low',cancel:true};
+  return null;
+}
+
+function botAttackScore(view, bot, move, guardPattern) {
+  const { gap,rivalGuard,rivalCrouch,rivalRecovery,rivalAir,rivalHp,rivalStun } = view;
+  const approximate = move.contactTime===undefined &&
+    (gap<move.min || gap>move.max || (move.groundOnly && rivalAir) || (move.level==='high' && rivalCrouch));
+  if (move.willWhiff || move.contactTime===null || approximate) return -Infinity;
+  const startup=move.startup+(move.commandTime??0);
+  const delay=move.contactTime??startup+move.travelTime;
+  const punish=delay<=Math.max(rivalRecovery,rivalStun);
+  const covered=rivalGuard && !move.unblockable && (move.level!=='low'||rivalCrouch) && (move.level!=='overhead'||!rivalCrouch);
+  const interruptionCost=move.interruption
+    ? (move.interruption.damage+7)*(move.interruption.closing?1:.55)*
+      Math.min(1,Math.max(0,(move.interruption.lead-.025)/.12))/bot.profile.risk : 0;
+  if (move.rage) {
+    if (gap<109 || view.threat?.eta<=.32 || view.rivalRecovery>.28 && gap<154) return -Infinity;
+    return 17-Math.max(0,gap-300)*.018-interruptionCost;
+  }
+  const reachCost=Math.max(0,gap-move.max*.78)*.10;
+  const commitment=startup*36+move.recovery*13+move.travelTime*12;
+  const combo=move.opener && !covered && !rivalAir && view.energy>=28 ? 7 : 0;
+  const kill=move.damage>=rivalHp && !covered ? 13 : 0;
+  const utility=move.closesGap && gap>160 ? 10 : 0;
+  const rangeSafety=move.ranged && gap>160 ? 9 : 0;
+  const punishBonus=punish ? (move.contactTime!=null && delay+.016<=view.blockRecovery ? 19 : 10) : 0;
+  const blockedPenalty=covered ? punish ? 6 : 14 : 0;
+  if (move.reposition) {
+    if (guardPattern && !rivalAir && !view.threat) return 7-interruptionCost;
+    return view.room<100 || rivalRecovery>.22 ? 3-interruptionCost : -Infinity;
+  }
+  const mixesGuard = move.unblockable || (guardPattern==='standing' && move.level==='low') ||
+    (guardPattern==='crouching' && move.level==='overhead');
+  const mixUp = guardPattern && !punish ? (mixesGuard ? 12 : -7) - Math.max(0,startup-.115)*65 : 0;
+  const variety=botRepetition(bot.attacks,move.id,move.family,view.time) * (kill ? .28 : punish ? .70 : 1);
+  const signature=move.family==='special' && !covered ? 4 : 0;
+  return move.damage*bot.profile.risk+kill+combo+utility+rangeSafety+punishBonus+move.value+signature
+    -commitment-interruptionCost-reachCost-blockedPenalty-variety+mixUp+bot.random()*1.8;
+}
+
+function decideFightingBot(bot, view) {
+  const strike=view.strike;
+  if (strike?.blocked && strike.token!==bot.lastGuardedStrike) {
+    bot.lastGuardedStrike=strike.token;
+    rememberBotChoice(bot.guards,strike.lowGuard?'crouching':'standing','guard',view.time);
+  }
+  const defense=botDefend(bot,view);
+  if (defense) return defense;
+  const followUp=botFollowUp(bot,view);
+  if (followUp) return followUp;
+  if (view.airContact) {
+    const options=Object.entries(view.airContact).filter(([,eta])=>eta!==null)
+      .sort(([a,etaA],[b,etaB])=>etaA-etaB+
+        (botRepetition(bot.attacks,a,'air',view.time)-botRepetition(bot.attacks,b,'air',view.time))*.006);
+    if (options.length) {
+      const [[key]]=options;
+      rememberBotChoice(bot.attacks,key,'air',view.time);
+      return {keys:[key]};
+    }
+  }
+  if (!view.ready || view.queued) return {};
+  if (view.turning) return {};
+  const { time,gap,room,energy,raging,threat,rivalDodge,rivalGuard,rivalCrouch,rivalRecovery }=view;
+  const chase=view.hp+7<view.rivalHp && view.remaining<31;
+  const hasRange=view.preferredMax>150;
+  const lastGuard=bot.guards.at(-1)?.id;
+  const guardPattern=bot.guards.filter(guard=>guard.id===lastGuard && time-guard.time<4).length>=2 ? lastGuard : null;
+  const press=raging || chase || Boolean(guardPattern) || rivalRecovery>.25;
+  const optimum=press ? Math.min(view.preferredMax,112)*.76 : view.preferredMax*bot.profile.spacing;
+  const near=gap<optimum-(hasRange?17:13);
+  if (time>=bot.nextAction && time>=bot.nextJump && !view.blockRecovery && !view.rivalAir && !rivalDodge) {
+    const lowApproach=threat?.level==='low' && threat.projectile && threat.eta>.155 && threat.eta<.35 && gap<202;
+    const overhead=rivalCrouch && rivalGuard && gap>98 && gap<167 && !threat;
+    const cornerEscape=room<60 && gap<113 && !press && !threat;
+    if (lowApproach || overhead || cornerEscape) {
+      bot.nextJump=time+.92;
+      bot.nextAction=time+.4;
+      return {keys:['forward','up'],spacing:0};
+    }
+  }
+  const actionReady=time>=bot.nextAction;
+  if ((actionReady || view.blockRecovery>0) && (!rivalDodge || view.rivalDown)) {
+    const incoming = threat && threat.eta <= .29;
+    const choices=view.options.filter(move=>{
+      if (rivalDodge && !move.zoneControl) return false;
+      const counter = move.contactTime!=null && move.contactTime+.016<=view.blockRecovery;
+      if (!actionReady && !counter) return false;
+      if (!incoming) return true;
+      const eta = move.contactTime===undefined ? move.startup+move.travelTime+(move.commandTime??0) : move.contactTime;
+      return !move.zoneControl && !threat.projectile && eta!==null && eta+.055<threat.eta;
+    })
+      .map(move=>({move,score:botAttackScore(view,bot,move,guardPattern)})).sort((a,b)=>b.score-a.score);
+    const best=choices[0];
+    if (best?.score> (near&&!press && !rivalGuard ? 4 : 0)) {
+      bot.nextAction=time+.18+bot.random()*.24;
+      bot.route=null;
+      rememberBotChoice(bot.attacks,best.move.id,best.move.family,time);
+      return best.move.input;
+    }
+  }
+  if (near && !press && room>42) {
+    if (gap<optimum-35 && energy>=bot.profile.reserve+15 && time>=bot.nextDash && !threat &&
+        bot.random()<bot.profile.retreat*.22) {
+      bot.nextDash=time+.65;
+      return {backstep:true};
+    }
+    return {walk:-1};
+  }
+  if (gap>optimum+14) {
+    const canClose=!threat || threat.eta>.29 || rivalRecovery>threat.eta;
+    const run=canClose && !view.exhausted && energy>bot.profile.reserve &&
+      gap>optimum+(chase||rivalRecovery>.20?27:44);
+    return canClose ? {walk:1,run} : {};
+  }
+  return {};
+}

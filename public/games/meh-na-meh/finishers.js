@@ -1,43 +1,17 @@
 'use strict';
 
-const finishers = {
-  nikitos: {
-    name: 'Икота в три такта', input: ['down', 'down', 'highPunch'],
-    description: 'Три приступа адской икоты подбрасывают соперника. Последняя волна сносит его с ног.',
-    duration: 2.85, beats: [[.24, 'hiccup'], [.41, 'hiccupLow'], [.58, 'hiccup'], [.88, 'fall']],
-    draw: drawHiccupFinale
-  },
-  shushun: {
-    name: 'Два глаза из тины', input: ['down', 'back', 'highKick'],
-    description: 'Шушун перебрасывает уробороса вперёд. Двойной луч из глаз змея сносит соперника.',
-    duration: 3.15, beats: [[.19, 'serpent'], [.52, 'serpentFire'], [.87, 'fall']],
-    draw: drawSerpentFinale
-  },
-  katyukha: {
-    name: 'Тридцать семь нитей', input: ['forward', 'down', 'lowPunch'],
-    description: 'Катюха поднимает соперника на нитях душ. Артур прыгает, перерезает их, и соперник падает.',
-    duration: 3.02, beats: [[.2, 'anchor'], [.55, 'catleap'], [.68, 'catswipe'], [.87, 'fall']],
-    draw: drawThreadFinale
-  },
-  tanya: {
-    name: 'За шкирку с Эммафеста', input: ['back', 'forward', 'lowKick'],
-    description: 'Танюха поднимает соперника за шкирку и швыряет его через арену.',
-    duration: 2.72, beats: [[.24, 'shag'], [.5, 'launcher'], [.81, 'fall']],
-    draw: drawScruffFinale
-  },
-  lyokha: {
-    name: 'Протокол закрыт', input: ['down', 'forward', 'highPunch'],
-    description: 'Лёха отмечает место блокнотом. Камень открывает там разлом, и соперник проваливается.',
-    duration: 3.02, beats: [[.16, 'lock'], [.38, 'stone'], [.56, 'rift'], [.85, 'verdict']],
-    draw: drawProtocolFinale
-  },
-  sanya: {
-    name: 'Конец эфира', input: ['back', 'down', 'highKick'],
-    description: 'Саня орёт в микрофон. Помехи рвут сигнал, и соперник исчезает в обрывках изображения.',
-    duration: 2.94, beats: [[.19, 'blink'], [.41, 'stageFeedback'], [.63, 'blink'], [.83, 'lock']],
-    draw: drawBroadcastFinale
-  }
+const finisherAnimations = {
+  hiccup: drawHiccupFinale,
+  serpent: drawSerpentFinale,
+  thread: drawThreadFinale,
+  scruff: drawScruffFinale,
+  protocol: drawProtocolFinale,
+  broadcast: drawBroadcastFinale
 };
+
+const finishers = Object.fromEntries(fighterRoster.map(({ id, finisher }) => [
+  id, { ...finisher, draw: finisherAnimations[finisher.animation] }
+]));
 
 function finaleEase(p) {
   return p * p * (3 - 2 * p);
