@@ -14,7 +14,13 @@
           rel="noopener"
           class="group flex h-full flex-col overflow-hidden rounded-xl border border-default bg-elevated/80 transition-colors hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
-          <img :src="game.cover" alt="" width="1846" height="852" class="aspect-video w-full object-cover" />
+          <img
+            :src="game.cover.src"
+            :width="game.cover.width"
+            :height="game.cover.height"
+            alt=""
+            class="aspect-video w-full object-cover"
+          />
           <div class="space-y-2 p-4 sm:p-5">
             <h2 class="text-lg font-semibold tracking-tight text-highlighted">{{ game.name }}</h2>
             <p class="text-sm leading-relaxed text-toned">{{ game.description }}</p>
@@ -33,13 +39,18 @@
 definePageMeta({ mainPadding: false })
 
 const breadcrumbs = [{ label: 'Главная', to: '/' }, { label: 'Игры' }]
-const gameRoot = '/games/meh-na-meh'
 const games = [
   {
     name: 'Мех на мех',
-    path: `${gameRoot}/index.html`,
-    cover: `${gameRoot}/assets/zastavka.webp`,
+    path: '/games/meh-na-meh/index.html',
+    cover: { src: '/games/meh-na-meh/assets/zastavka.webp', width: 1846, height: 852 },
     description: 'Сямжинский файтинг на двоих. Шесть бойцов, две арены, клавиатура и геймпады Xbox.',
+  },
+  {
+    name: 'Бронегниль',
+    path: '/games/bronegnil/index.html',
+    cover: { src: '/games/bronegnil/cover.png', width: 1250, height: 606 },
+    description: 'Танчики на двоих. Защищайте реактор от семи волн врагов и боссов. Клавиатура и геймпады Xbox.',
   },
 ]
 const { siteUrl } = useRuntimeConfig().public

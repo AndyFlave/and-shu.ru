@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11130e">
+  <title>Бронегниль — танчики на двоих</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="archive.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <main class="cabinet">
+    <header class="masthead">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">▰</span><h1>БРОНЕГНИЛЬ</h1></div>
+      <div class="tools">
+        <button id="fullscreen" class="switch" type="button" aria-pressed="false" aria-label="На весь экран">⛶ НА ВЕСЬ ЭКРАН</button>
+        <button id="sound" class="switch" type="button" aria-pressed="true" aria-label="Звук">ЗВУК ВКЛ</button>
+        <button id="pause" class="switch" type="button" disabled><span aria-hidden="true">Ⅱ</span> ПАУЗА</button>
+      </div>
+    </header>
+
+    <section class="console" aria-label="Танчики на двоих">
+      <div class="readouts">
+        <section class="pilot pilot-one" aria-label="Первый игрок">
+          <div class="pilot-label"><b>1P</b><span>ПЕРВЫЙ</span><span id="pad-one" class="pad-indicator" hidden>PAD</span></div>
+          <div class="pips" id="health-one" aria-label="Броня первого игрока"></div>
+          <span class="pilot-state" id="state-one">БРОНЯ</span>
+        </section>
+        <section class="mission" aria-label="Состояние боя">
+          <div class="mission-readout"><span>ВОЛНА</span><strong id="wave">—<small id="wave-total"> / 7</small></strong></div>
+          <div class="mission-readout">
+            <span>РЕАКТОР</span><strong id="integrity">100<small>%</small></strong>
+            <progress id="reactor-health" class="reactor-health" max="12" value="12" aria-label="Здоровье реактора"></progress>
+          </div>
+          <div class="mission-readout"><span>СЧЁТ</span><strong id="score">00000</strong></div>
+        </section>
+        <section class="pilot pilot-two" aria-label="Второй игрок">
+          <div class="pilot-label"><b>2P</b><span>ВТОРОЙ</span><span id="pad-two" class="pad-indicator" hidden>PAD</span></div>
+          <div class="pips" id="health-two" aria-label="Броня второго игрока"></div>
+          <span class="pilot-state" id="state-two">БРОНЯ</span>
+        </section>
+      </div>
+
+      <div class="screen">
+        <canvas id="arena" width="864" height="576" aria-label="Арена"></canvas>
+        <div class="scanlines" aria-hidden="true"></div>
+        <div id="boss-hud" class="boss-hud" hidden>
+          <div><strong id="boss-name"></strong><span id="boss-mode"></span></div>
+          <progress id="boss-health" max="1" value="1" aria-label="Здоровье босса"></progress>
+          <p id="boss-line" class="boss-line" aria-live="polite" hidden></p>
+        </div>
+        <aside id="meme-card" class="meme-card" aria-label="Мем босса" hidden>
+          <strong id="meme-banner"></strong>
+          <span id="meme-main"></span>
+          <span id="meme-reply"></span>
+        </aside>
+        <p id="announcement" class="announcement" aria-live="polite" hidden></p>
+        <section id="overlay" class="overlay" aria-labelledby="overlay-title">
+          <div class="overlay-panel">
+            <p id="overlay-tag" class="eyebrow">ЛОКАЛЬНЫЙ КООПЕРАТИВ</p>
+            <h2 id="overlay-title">БРОНЕ<span>ГНИЛЬ</span></h2>
+            <p id="overlay-copy">Два танка. Один реактор. Шесть волн.<br>Потом — мохнатый финал.</p>
+            <div class="menu-actions">
+              <button type="button" id="start" class="start-button"><span aria-hidden="true">▶</span> НАЧАТЬ БОЙ</button>
+              <button type="button" id="menu-restart" class="switch menu-sound" hidden>ЗАНОВО</button>
+              <button type="button" id="menu-stats" class="switch menu-sound">СТАТИСТИКА</button>
+              <button type="button" id="menu-sound" class="switch menu-sound" aria-pressed="true" aria-label="Звук в меню">ЗВУК ВКЛ</button>
+            </div>
+            <p class="overlay-hint"><kbd>↑↓</kbd> выбор <kbd>A</kbd> подтвердить <kbd>Menu</kbd> начать / продолжить</p>
+            <p id="overlay-hint" class="overlay-hint menu-result" hidden></p>
+          </div>
+        </section>
+        <section id="stats-overlay" class="overlay stats-overlay" aria-labelledby="stats-title" hidden>
+          <div class="stats-panel">
+            <header class="stats-header">
+              <h2 id="stats-title">СТАТИСТИКА</h2>
+              <button type="button" id="stats-back" class="switch" aria-label="Назад из статистики">НАЗАД</button>
+            </header>
+            <dl class="stats-totals">
+              <div><dt>ЛУЧШИЙ РУБЕЖ</dt><dd id="stats-best">—</dd></div>
+              <div class="pilot-one"><dt>1P · ВСЕГО УБИЛ</dt><dd id="stats-total-one">0</dd></div>
+              <div class="pilot-two"><dt>2P · ВСЕГО УБИЛ</dt><dd id="stats-total-two">0</dd></div>
+            </dl>
+            <p id="stats-notice" class="stats-notice" role="status">Загрузка боёв…</p>
+            <article id="stats-run" class="stats-run" hidden>
+              <div class="stats-run-header"><strong id="stats-result"></strong><time id="stats-date"></time></div>
+              <p id="stats-details" class="stats-details"></p>
+              <table class="stats-table">
+                <thead><tr><th scope="col">ТАНК</th><th scope="col">УБИЛ</th><th scope="col">БОССЫ</th><th scope="col">УРОН</th><th scope="col">ПОДНЯЛ</th><th scope="col">ПОДБИТ</th></tr></thead>
+                <tbody id="stats-players"></tbody>
+              </table>
+            </article>
+            <footer class="stats-pagination">
+              <button type="button" id="stats-newer" class="switch" aria-label="Более новый бой" disabled>‹ НОВЕЕ</button>
+              <span id="stats-page" aria-live="polite"></span>
+              <button type="button" id="stats-older" class="switch" aria-label="Более старый бой" disabled>СТАРЕЕ ›</button>
+            </footer>
+          </div>
+        </section>
+      </div>
+
+      <div class="controls">
+        <section class="control-set pilot-one" aria-label="Управление первого игрока">
+          <b>1P</b><div class="key-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
+          <span class="shoot"><kbd>F</kbd><span>огонь</span></span>
+        </section>
+        <div class="control-notes">
+          <p id="pad-status" class="pad-status" role="status">Геймпады 0/2 · нажмите A в порядке игроков</p>
+          <p class="revival">Стойте рядом с подбитым союзником, чтобы поднять его.</p>
+        </div>
+        <section class="control-set pilot-two" aria-label="Управление второго игрока">
+          <b>2P</b><div class="key-group"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></div>
+          <span class="shoot"><kbd>Enter</kbd><span>огонь</span></span>
+        </section>
+      </div>
+    </section>
+    <footer><span><kbd>Esc</kbd> / <kbd>Menu</kbd> пауза</span><span><kbd>Y</kbd> на геймпаде · реплика танка</span><span>Запасные клавиши огня <kbd>Space</kbd> / <kbd>RShift</kbd></span></footer>
+  </main>
+</body>
+</html>
