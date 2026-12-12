@@ -15,7 +15,9 @@ const finishWindow = 5.5;
 const rosterColumns = 3;
 const arenas = [
   { id: 'kvartira', name: 'Квартира', music: 'assets/kvartirny-shum.wav', snow: false },
-  { id: 'lesopunkt', name: 'Лесопункт', music: 'assets/lesopunkt-boy.wav', snow: true }
+  { id: 'lesopunkt', name: 'Лесопункт', music: 'assets/lesopunkt-boy.wav', snow: true },
+  { id: 'u-reno', name: 'У Renault', music: 'assets/holodnyy-motor.wav', snow: true },
+  { id: 'zimniy-dvor', name: 'Зимний двор', music: 'assets/dvorovaya-pogonya.wav', snow: true }
 ];
 const roundTiming = { settle: .44, hold: 2.45, fadeIn: .28, fadeOut: .36 };
 const keymap = [
