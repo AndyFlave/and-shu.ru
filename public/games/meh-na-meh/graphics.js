@@ -33,12 +33,14 @@ const spritePoses = {
   'block-stand': .50, 'block-crouch': .49, 'hit-back': .53, 'hit-air': .51, upper: .49, trip: .29,
   'hiccup-ready': .49, 'hiccup-gasp': .50, 'hiccup-out': .45, 'hiccup-recoil': .50,
   'serpent-guide': .44, 'serpent-lift': .43, 'serpent-toss': .38,
+  'rage-shout': .50, 'headbutt-windup': .50, headbutt: .50, 'headbutt-recover': .50,
   anchor: .43, verdict: .38, scruff: .40, shoulder: .50, stone: .45, clipboard: .45,
   blink: .50, microphone: .44
 };
 const commonPoses = ['idle', 'guard', 'jab', 'kick', 'cast', 'hook', 'sweep', 'tuck', 'land',
   'block-stand', 'block-crouch', 'hit-back', 'hit-air', 'upper', 'trip',
   'body-punch', 'low-kick', 'crouch-punch', 'crouch-knee', 'crouch-kick', 'trip-windup', 'guard-high', 'guard-low', 'throw-grab'];
+const headbuttPoses = { startup: 'headbutt-windup', active: 'headbutt', recovery: 'headbutt-recover' };
 const fighterSprites = new Map(fighterRoster.map(fighter => [
   fighter.id,
   Object.fromEntries([...commonPoses, ...(fighter.specialPoses ?? [])].map(pose => {
@@ -70,6 +72,7 @@ function abilityPose(strike) {
     return strike.elapsed < .30 ? 'serpent-lift' : strike.elapsed < strike.move.startup ? 'serpent-toss' : 'serpent-guide';
   }
   if (strike.move.pose === 'anchor' && strike.elapsed >= .10 && strike.elapsed <= .51) return 'anchor';
+  if (strike.move.pose === 'rage-shout' && strike.elapsed >= strike.move.startup * .45) return 'rage-shout';
   return null;
 }
 
@@ -117,10 +120,13 @@ function fighterFrame(fighter, staggerTime = null) {
     strike.elapsed > strike.move.startup * .62 &&
     strike.elapsed < strike.move.startup + strike.move.active + strike.move.recovery * .36);
   const special = strike && abilityPose(strike);
-  const transition = contactPhase && !delivery && !special ? strikeTransition(fighter, contactPhase) : null;
+  const transition = contactPhase && !headbutt && !delivery && !special ? strikeTransition(fighter, contactPhase) : null;
   if (staggerTime !== null) pose = 'hit-back';
   else if (throwFrame) pose = throwFrame.pose;
-  else if (headbutt) pose = 'idle';
+  else if (headbutt) {
+    const phasePose = headbuttPoses[contactPhase];
+    pose = sprites[phasePose]?.naturalWidth ? phasePose : 'idle';
+  }
   else if (special) pose = special;
   else if (delivery) {
     pose = { drive: 'cast', reek: 'guard', summon: 'cast', grabLow: 'anchor', trip: 'sweep' }[strike.move.pose] ?? strike.move.pose;
@@ -138,7 +144,11 @@ function fighterFrame(fighter, staggerTime = null) {
     pose = !fighter.hp || fighter.downed || !grounded(fighter) ? 'hit-air' : 'hit-back';
   }
   if (!sprites[pose]?.naturalWidth) pose = 'idle';
-  const frame = sprites[pose];
+  let frame = sprites[pose];
+  if (rageActive(fighter)) {
+    const rageFrame = sprites[pose === 'block-stand' ? 'rage-idle' : 'rage-' + pose];
+    if (rageFrame?.naturalWidth) frame = rageFrame;
+  }
   const { width, height } = fighterSpriteSize(model, sprites.idle, frame);
   const step = moving ? Math.abs(stride) * 2 : 0;
   const released = pose === 'hit-air' && !fighter.downed && !grounded(fighter) ? reaction?.releasePose : null;
@@ -156,7 +166,7 @@ function fighterFrame(fighter, staggerTime = null) {
       x -= Math.sin(angle) * pivot * face;
       y += (Math.cos(angle) - 1) * pivot;
     }
-  } else if (headbutt) {
+  } else if (headbutt && pose === 'idle') {
     const { startup, active, recovery } = strike.move;
     if (contactPhase === 'startup') {
       const progress = strike.elapsed / startup;
@@ -222,6 +232,17 @@ function drawFighter(ctx, fighter, mirror, staggerTime = null) {
   if (mirror && fighter.index === 1) filters.push('hue-rotate(35deg)', 'saturate(.76)');
   if (filters.length) ctx.filter = filters.join(' ');
   ctx.drawImage(view.frame, view.drawX, view.drawY, view.width, view.height);
+  if (fighter.stun && fighter.reaction?.disoriented) {
+    ctx.filter = 'none';
+    ctx.shadowBlur = 0;
+    const turn = reducedMotion.matches ? 0 : fighter.reaction.age * 22;
+    for (let index = 0; index < 3; index++) {
+      const orbit = turn + index * Math.PI * 2 / 3;
+      const x = 14 * Math.cos(orbit);
+      const y = view.drawY - 8 + 5 * Math.sin(orbit);
+      shape(ctx, '#ffe3a1', [[x - 4, y], [x, y - 4], [x + 4, y], [x, y + 4]]);
+    }
+  }
   if (fighter.anchorBind && !fighter.anchorBind.pull) {
     ctx.filter = 'none';
     ctx.strokeStyle = '#ffc579';
@@ -647,6 +668,17 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
       const rise = (1 - effect.life / .64) * 80;
       ellipse(ctx, '#a8e7c85c', effect.x, floor - rise, 57, 14);
       ellipse(ctx, '#c7ffdb83', effect.x, floor - rise - 33, 38, 6);
+      continue;
+    }
+    if (effect.rageBurst) {
+      const progress = 1 - effect.life / .26;
+      const spread = 26 + progress * (effect.reach - 26);
+      ctx.globalAlpha = (1 - progress) * .78;
+      ctx.strokeStyle = effect.color;
+      ctx.lineWidth = 3 - progress * 2;
+      ctx.beginPath();
+      ctx.ellipse(effect.x, effect.y, spread, spread * .44, 0, 0, Math.PI * 2);
+      ctx.stroke();
       continue;
     }
     ctx.globalAlpha = effect.life / .24;

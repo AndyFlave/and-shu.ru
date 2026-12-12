@@ -7,7 +7,10 @@ registerFighter({
   armLengthCm: 71, legLengthCm: 88,
   style: 'Тяжёлая стойка пауэрлифтера, медленнее замах и сильнее удар. Артур поддерживает её в каждой серии.',
   specialName: 'Якорь ×37 · Ярость стального хвата',
-  specialPoses: ['anchor', 'verdict'],
+  specialPoses: [
+    'anchor', 'verdict', 'rage-shout', 'rage-idle', 'rage-guard', 'rage-jab', 'rage-body-punch', 'rage-kick', 'rage-low-kick',
+    'headbutt-windup', 'headbutt', 'headbutt-recover'
+  ],
   speed: 219, airSpeed: 358, jump: 664, width: 28, height: 150, spark: '#f1a08f', throwStyle: 'hip',
   moves: buildNormals({
     highPunch: { startup: .123, recovery: .195, reach: 99, damage: 10, force: 154 },
@@ -32,11 +35,12 @@ registerFighter({
     },
     {
       name: 'Ярость стального хвата', input: ['back', 'down', 'highPunch'],
-      description: 'После 34 HP накопленного урона вне блока Катюха может войти в ярость. На 4 секунды урон выше на 20%, скорость ходьбы и бега выше на 15%. Кнопка блока превращается в удар головой.',
-      move: { pose: 'verdict', startup: .23, active: .08, recovery: .20, spawn: 'rage', cooldown: .7,
+      description: 'После 34 HP накопленного урона вне блока Катюха может войти в ярость. Крик достаёт соперника на расстоянии до 120 единиц, снимает 1 HP и отталкивает на 300 единиц без оглушения. На 4 секунды урон выше на 20%, скорость ходьбы и бега выше на 15%. Кнопка блока превращается в удар головой.',
+      move: { pose: 'rage-shout', startup: .075, active: .10, recovery: .13, spawn: 'rage', cooldown: .7,
         damageThreshold: 34, duration: 4, damageMultiplier: 1.20, speedMultiplier: 1.15,
-        headbutt: { pose: 'headbutt', startup: .17, active: .085, recovery: .25, reach: 78, reachLimb: 'fixed',
-          height: 110, band: 25, damage: 10, force: 190, level: 'mid', travel: 12 },
+        burst: { reach: 120, damage: 1, pushDistance: 300 },
+        headbutt: { pose: 'headbutt', startup: .105, active: .065, recovery: .155, reach: 78, reachLimb: 'fixed',
+          height: 110, band: 25, damage: 10, force: 190, level: 'mid', travel: 12, lightDisorientation: .21 },
         combos: [
           {
             name: 'Лбом о порог', input: ['headbutt', 'lowPunch', 'lowKick'],

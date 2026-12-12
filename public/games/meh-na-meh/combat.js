@@ -4,6 +4,9 @@ const commandWindow = .64;
 const attackBufferWindow = .125;
 const comboBufferWindow = .80;
 const gravity = 1540;
+const combatStepRate = 120;
+const knockDecay = 7;
+const pushImpulsePerUnit = -Math.expm1(-knockDecay / combatStepRate) * combatStepRate;
 const hiccupBeat = .19;
 const hiccupRange = 432;
 const mobilityMax = 100;
@@ -418,7 +421,7 @@ function moveFighter(fighter, other, input, dt) {
   }
   integrateAir(fighter, dt);
   fighter.x = clamp(fighter.x + fighter.knock * dt, stageBounds.left, stageBounds.right);
-  fighter.knock *= Math.exp(-7 * dt);
+  fighter.knock *= Math.exp(-knockDecay * dt);
 }
 
 function bodyTop(fighter) {
@@ -547,11 +550,12 @@ function blinkFighter(fighter, strike) {
   playSound('blink');
 }
 
-function abilityEffect(fighter, strike) {
+function abilityEffect(fighter, strike, other) {
   const { move, face, ability, attempt } = strike;
   const owner = fighter.index;
   const x = fighter.x + face * 48;
   const color = fighter.model.spark;
+  let hit;
   if (move.projectile) {
     const end = x + face * (move.projectileRange ?? canvas.width);
     projectiles.push({ owner, x, end, y: fighter.y - move.projectileHeight, face, move, color, launched: false, attempt });
@@ -578,7 +582,13 @@ function abilityEffect(fighter, strike) {
     fighter.rageCharge = 0;
     fighter.rageUntil = combatTime + move.duration;
     playSound('rage');
-    effects.push({ x: fighter.x, y: fighter.y - 76, face, color: '#f48a58', life: .25, pulse: true });
+    playFighterReaction(fighter, 'rage', 1);
+    effects.push({ x: fighter.x, y: fighter.y - 78, color: '#ffc082', life: .26, rageBurst: true,
+      reach: move.burst?.reach ?? 82 });
+    if (move.burst && other && grounded(other) && Math.abs(other.x - fighter.x) <= move.burst.reach) {
+      hit = { target: other, source: fighter, strike, face: Math.sign(other.x - fighter.x) || face,
+        move: { damage: move.burst.damage, pushDistance: move.burst.pushDistance, fixedDamage: true } };
+    }
   } else if (move.spawn === 'arthur') {
     playSound(strike.raging ? 'arthurRage' : 'arthur');
     hazards.push({ type: 'arthur', owner, x, start: x, y: floor, face,
@@ -597,6 +607,7 @@ function abilityEffect(fighter, strike) {
     }
   }
   showLines([[owner, ability.name]], .92);
+  return hit;
 }
 
 function emitHiccup(fighter, strike) {
@@ -645,9 +656,8 @@ function strikeHit(fighter, other) {
   }
   if (strike.landed || strikePhase(strike) !== 'active') return;
   if (!isContactMove(move)) {
-    abilityEffect(fighter, strike);
     strike.landed = true;
-    return;
+    return abilityEffect(fighter, strike, other);
   }
   if (!strike.announced && (strike.ability || (strike.combo && move.visual))) {
     if (strike.ability) showLines([[fighter.index, strike.ability.name]], .80);
@@ -861,9 +871,10 @@ function flyHazards(dt, hits) {
 
 function applyHit({ target, move, face, x, y, color, source, strike, released, owner, thread, attempt = strike?.attempt }) {
   if (activeThrow || !target.hp || target.downed) return;
+  const pushOnly = move.pushDistance !== undefined;
   const recovering = target.breakoutPending || combatTime < target.escapeUntil;
   const evading = !move.throw && move.level !== 'low' && target.backstep > .071;
-  if (recovering || evading) {
+  if (!pushOnly && (recovering || evading)) {
     if (strike) strike.contactResult = recovering ? 'Окно для выхода' : 'Соперник уклонился';
     effects.push({ x, y, color: '#e1d6a2', life: .17, guard: true, face });
     battleTelemetry.contact(target, attempt, strike, recovering ? 'escape' : 'evade', 0, target.hp, target.hp, face);
@@ -873,7 +884,7 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     startGrapple({ target, move, face, x, y, color, source, strike });
     return;
   }
-  const guarded = !move.throw && target.guard && target.face === -face &&
+  const guarded = !pushOnly && !move.throw && target.guard && target.face === -face &&
     (move.level !== 'low' || target.crouch) && (move.level !== 'overhead' || !target.crouch);
   const heavy = isHeavyStrike(move);
   if (strike) strike.contactResult = guarded ? 'Блок' : 'Попадание';
@@ -882,7 +893,7 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
   const damage = guarded ? (move.chip ?? (move.projectile ? 2 : 0)) :
     Math.min(move.seriesDamageLimit ?? Infinity, Math.round(move.damage * multiplier));
   const before = target.hp;
-  if (!target.invulnerable) target.hp = Math.max(guarded ? 1 : 0, target.hp - damage);
+  if (!target.invulnerable) target.hp = Math.max(guarded || pushOnly ? 1 : 0, target.hp - damage);
   const hpAfterDamage = target.hp;
   const dealt = target.invulnerable ? damage : before - hpAfterDamage;
   if (!guarded && target.rageMove && !rageActive(target)) {
@@ -895,6 +906,14 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     showLines([[target.index, 'Артефакт возрождения']], 1.6);
     effects.push({ x: target.x, y: target.y - 63, color: '#b3edd0', life: .64, guard: false, face, revive: true });
     playSound('revive');
+  }
+  if (pushOnly) {
+    const edge = face > 0 ? stageBounds.right : stageBounds.left;
+    const room = Math.max(0, (edge - target.x) * face);
+    const distance = Math.min(move.pushDistance, room);
+    target.knock = face * distance * pushImpulsePerUnit;
+    battleTelemetry.contact(target, attempt, strike, 'hit', dealt, before, hpAfterDamage, face);
+    return;
   }
   let pressureEnds = false;
   if (!guarded && !thread && !(strike?.depth > 1)) {
@@ -924,9 +943,10 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
   const airborne = !grounded(target);
   const reaction = guarded ? 'guard' : move.grip ? 'grabbed' : move.knockdown ? 'trip' : move.launch || airborne ? 'launch' : 'body';
   const reactionLength = move.grip ? .38 : move.finisher ? .29 : .23;
+  const disoriented = Boolean(!guarded && !restored && target.hp && move.lightDisorientation);
   target.reaction = {
     kind: reaction, age: 0, length: guarded ? .125 : move.hazard ? .095 : reactionLength,
-    from: face, finisher: guarded ? 0 : move.finisher
+    from: face, finisher: guarded ? 0 : move.finisher, disoriented
   };
   if (move.hazard) {
     if (!guarded && move.force) target.knock = face * move.force;
@@ -937,6 +957,7 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     const hitStun = move.hitStun ?? (move.finisher ? .20 : heavy ? .165 : .12);
     target.stun = guarded ? .078 : move.knockdown ? .37 : move.launch ? .285 :
       pressureEnds ? .073 : strike?.depth > 1 ? .155 : Math.min(hitStun, move.grip ? .34 : .20);
+    if (disoriented && !pressureEnds) target.stun = Math.max(target.stun, move.lightDisorientation);
     target.guardStun = guarded;
     if (source && pinned && !linking) source.knock = -face * (pressureEnds ? 325 : guarded ? 164 : 224);
     target.strike = null;

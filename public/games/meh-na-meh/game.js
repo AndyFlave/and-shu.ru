@@ -331,6 +331,7 @@ function endRound() {
     fighter.rageUntil = 0;
     fighter.guard = false;
     fighter.walking = false;
+    if (fighter.reaction?.disoriented) fighter.reaction.disoriented = false;
   }
   battleTelemetry.finishRound(fighters, remaining ? 'knockout' : 'timeout', winner?.index ?? null);
   if (champion) battleTelemetry.finishMatch('completed', winner.index);
@@ -813,7 +814,8 @@ function renderGuide(slot, category = guide.section, resetScroll = true) {
   const skills = [
     ['Особые приёмы', fighter.abilities],
     ...(rage?.headbutt ? [['Во время ярости', [{ name: 'Удар головой', input: ['headbutt'],
-      description: 'Короткий удар лбом вблизи. Нажмите кнопку блока один раз.' }]]] : []),
+      description: 'Короткий удар лбом вблизи. Нажмите кнопку блока один раз.' +
+        (rage.headbutt.lightDisorientation ? ' При попадании слегка дезориентирует соперника.' : '') }]]] : []),
     ['Добивание', [finishers[fighter.id]]],
     ...(fighter.reviveHealth ? [['Способность', [{ name: 'Артефакт возрождения',
       description: 'Один раз за матч возвращает ' + fighter.reviveHealth + ' HP после смертельного удара.' }]]] : [])
@@ -1191,7 +1193,7 @@ function tick(dt, pads) {
     if (fightCue <= 0) showCue();
   }
   remaining = Math.max(0, remaining - dt);
-  const steps = Math.max(1, Math.ceil(dt * 120));
+  const steps = Math.max(1, Math.ceil(dt * combatStepRate));
   const step = dt / steps;
   for (let frame = 0; frame < steps; frame++) {
     battleTelemetry.step(step, fighters);
@@ -1269,9 +1271,10 @@ function playFighterReaction(fighter, kind, depth) {
   const now = audio.currentTime;
   const takingFlight = kind === 'launch';
   const grabbed = kind === 'grabbed';
-  const duration = takingFlight || grabbed ? .29 : kind === 'trip' ? .18 : .12;
+  const shouting = kind === 'rage';
+  const duration = shouting ? .30 : takingFlight || grabbed ? .29 : kind === 'trip' ? .18 : .12;
   const basePitch = { nikitos: 123, shushun: 92, katyukha: 172, tanya: 149, lyokha: 196, sanya: 135 };
-  const pitch = (basePitch[fighter.model.id] ?? 115) + depth * 6 + (grabbed ? 67 : takingFlight ? 23 : 0);
+  const pitch = (basePitch[fighter.model.id] ?? 115) + depth * 6 + (shouting ? 62 : grabbed ? 67 : takingFlight ? 23 : 0);
   const voice = audio.createOscillator();
   const grit = audio.createOscillator();
   const filter = audio.createBiquadFilter();
@@ -1279,14 +1282,14 @@ function playFighterReaction(fighter, kind, depth) {
   voice.type = 'sawtooth';
   grit.type = 'triangle';
   voice.frequency.setValueAtTime(pitch, now);
-  voice.frequency.linearRampToValueAtTime(pitch * 1.13, now + duration * .23);
-  voice.frequency.exponentialRampToValueAtTime(pitch * .56, now + duration);
+  voice.frequency.linearRampToValueAtTime(pitch * (shouting ? 1.38 : 1.13), now + duration * .23);
+  voice.frequency.exponentialRampToValueAtTime(pitch * (shouting ? .78 : .56), now + duration);
   grit.frequency.setValueAtTime(pitch * 1.96, now);
   grit.frequency.exponentialRampToValueAtTime(pitch * 1.02, now + duration);
   filter.type = 'bandpass';
   filter.Q.value = 1.15;
-  filter.frequency.setValueAtTime(takingFlight ? 850 : 620, now);
-  filter.frequency.exponentialRampToValueAtTime(330, now + duration);
+  filter.frequency.setValueAtTime(shouting ? 1040 : takingFlight ? 850 : 620, now);
+  filter.frequency.exponentialRampToValueAtTime(shouting ? 620 : 330, now + duration);
   envelope.gain.setValueAtTime(.001, now);
   envelope.gain.exponentialRampToValueAtTime(takingFlight ? .35 : .26, now + .025);
   envelope.gain.exponentialRampToValueAtTime(.001, now + duration);

@@ -559,3 +559,142 @@ test('rage headbutt and its routes are available only while rage is active', () 
     [0, 0], [['headbutt', false], ['lowPunch', true], ['lowKick', true]], [1, 100], 0,
   ])
 })
+
+test('a rage headbutt briefly disorients on hit and respects guards and the pressure limit', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 1;
+    const stageBounds = { left: 44, right: 1056 };
+    const effects = [];
+    let hitStop = 0;
+    let shake = 0;
+    const playSound = () => {};
+    const playFighterReaction = () => {};
+    const [, shushun, katyukha] = fighterRoster;
+    const rageMove = katyukha.abilities.find(({ move }) => move.spawn === 'rage').move;
+    const source = { index: 0, model: katyukha, rageMove, rageUntil: 5, x: 400, y: floor, face: 1 };
+
+    function headbutt(guard, pressure, escapeUntil = 0) {
+      const target = { index: 1, model: shushun, x: 470, y: floor, vy: 0, face: -1,
+        hp: 125, guard, pressure, escapeUntil, stun: 0, downed: 0, buffer: [] };
+      applyHit({ target, source, move: attackMove(source, 'headbutt'), face: 1 });
+      return {
+        hp: target.hp, stun: target.stun, state: combatControlState(target), vy: target.vy, downed: target.downed,
+        breakout: Boolean(target.breakoutPending)
+      };
+    }
+
+    JSON.stringify([headbutt(false), headbutt(true), headbutt(false, { hits: 2, time: combatTime }),
+      headbutt(false, null, 2)]);
+  `, context)
+  const standing = { vy: 0, downed: 0 }
+  assert.deepEqual(JSON.parse(result), [
+    { hp: 113, stun: .21, state: 'lightDisorientation', breakout: false, ...standing },
+    { hp: 125, stun: .078, state: 'blockStun', breakout: false, ...standing },
+    { hp: 113, stun: .073, state: 'lightDisorientation', breakout: true, ...standing },
+    { hp: 125, stun: 0, state: null, breakout: false, ...standing },
+  ])
+})
+
+test('rage starts quickly and its shout pushes only a close grounded rival without interrupting them', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 10;
+    let hitStop = 0;
+    const canvas = { width: 1100 };
+    const stageBounds = { left: 44, right: 1056 };
+    const effects = [];
+    const playSound = () => {};
+    const playFighterReaction = () => {};
+    const showLines = () => {};
+    const [, shushun, katyukha] = fighterRoster;
+    const ability = katyukha.abilities.find(({ move }) => move.spawn === 'rage');
+    const { move } = ability;
+    battleTelemetry.enabled = true;
+    battleTelemetry.beginMatch({ fighters: [katyukha.id, shushun.id] }, true);
+
+    function activateAt(offset, y = floor, hp = 125, sourceX = 550) {
+      const kat = { index: 0, model: katyukha, rageMove: move, rageUntil: 0, rageCharge: 34,
+        x: sourceX, y: floor, face: 1, vy: 0, hp: 125, cooldowns: new Map() };
+      const ongoing = { elapsed: .04 };
+      const pressure = { hits: 2, time: combatTime };
+      const target = { index: 1, model: shushun, x: kat.x + offset, y, vy: y === floor ? 0 : -20,
+        face: -1, hp, knock: 0, stun: 0, downed: 0, guard: true, strike: ongoing, pressure };
+      battleTelemetry.beginRound(1, [kat, target], {}, true, canvas.width);
+      startStrike(kat, move, { ability });
+      advanceStrike(kat, move.startup - .001);
+      const early = Boolean(strikeHit(kat, target)) || rageActive(kat);
+      advanceStrike(kat, .002);
+      const hit = strikeHit(kat, target);
+      if (hit) applyHit(hit);
+      const again = Boolean(strikeHit(kat, target));
+      const stats = battleTelemetry.round.sides[0].attacks['ability:back+down+highPunch'];
+      battleTelemetry.finishRound([kat, target], 'test');
+      return { early, rage: rageActive(kat), hp: target.hp, push: Math.round(target.knock / pushImpulsePerUnit), stun: target.stun, downed: target.downed,
+        canAttack: target.strike === ongoing && target.pressure === pressure, again, hitStop, damage: stats.damage,
+        reconciled: battleTelemetry.snapshot([kat, target]).matches[0].rounds.at(-1).hpReconciled };
+    }
+
+    const range = 120;
+    const cases = {
+      startup: move.startup,
+      near: activateAt(range),
+      behind: activateAt(-range),
+      far: activateAt(range + 1),
+      above: activateAt(70, floor - 32),
+      lastHp: activateAt(70, floor, 1),
+      atWall: activateAt(range, floor, 125, stageBounds.right - range - 12)
+    };
+    canvas.width = 1920;
+    stageBounds.right = 1876;
+    cases.wide = activateAt(range, floor, 125, 700);
+    JSON.stringify(cases);
+  `, context)
+  const { startup, near, behind, far, above, lastHp, atWall, wide } = JSON.parse(result)
+  assert.ok(startup < .1)
+  const state = {
+    early: false, rage: true, hp: 124, push: 300, stun: 0, downed: 0,
+    canAttack: true, again: false, hitStop: 0, damage: 1, reconciled: true,
+  }
+  assert.deepEqual(near, state)
+  assert.deepEqual(behind, { ...state, push: -300 })
+  for (const miss of [far, above]) assert.deepEqual(miss, { ...state, hp: 125, push: 0, damage: 0 })
+  assert.deepEqual(lastHp, { ...state, hp: 1, damage: 0 })
+  assert.deepEqual(atWall, { ...state, push: 12 })
+  assert.deepEqual(wide, state)
+})
+
+test('rage changes Katyukha’s stance and attacks and uses a separate sprite for each headbutt phase', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    const model = fighterRoster.find(fighter => fighter.id === 'katyukha');
+    const rageMove = model.abilities.find(ability => ability.move.spawn === 'rage').move;
+    const fighter = { model, rageMove, rageUntil: 0, x: 400, y: floor, vy: 0, face: 1, hp: 125 };
+    const prefix = 'assets/katyukha-heavy-';
+    const pose = () => fighterFrame(fighter).frame.src.slice(prefix.length, -5);
+    const poses = [pose()];
+    fighter.strike = { move: rageMove, elapsed: rageMove.startup, face: 1 };
+    poses.push(pose());
+    fighter.strike = null;
+    fighter.rageUntil = 4;
+    poses.push(pose());
+    fighter.crouch = true;
+    poses.push(pose());
+    fighter.crouch = false;
+    fighter.strike = { move: model.moves.lowPunch, elapsed: model.moves.lowPunch.startup, face: 1 };
+    poses.push(pose());
+    const move = rageMove.headbutt;
+    for (const elapsed of [move.startup / 2, move.startup, move.startup + move.active]) {
+      fighter.strike = { move, elapsed, face: -1 };
+      poses.push(pose());
+    }
+    fighter.strike = null;
+    combatTime = 4;
+    poses.push(pose());
+    JSON.stringify(poses);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [
+    'idle', 'rage-shout', 'rage-idle', 'rage-guard', 'rage-body-punch', 'headbutt-windup', 'headbutt', 'headbutt-recover', 'idle',
+  ])
+})

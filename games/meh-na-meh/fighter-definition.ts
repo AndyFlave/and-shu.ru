@@ -11,10 +11,12 @@ export type SignaturePose =
   | 'serpent-guide' | 'serpent-lift' | 'serpent-toss'
   | 'anchor' | 'verdict' | 'scruff' | 'shoulder' | 'stone' | 'clipboard'
   | 'blink' | 'microphone'
+  | 'rage-shout' | 'rage-idle' | 'rage-guard' | 'rage-jab' | 'rage-body-punch' | 'rage-kick' | 'rage-low-kick'
+  | 'headbutt-windup' | 'headbutt' | 'headbutt-recover'
 export type MovePose =
   | SignaturePose | 'jab' | 'kick' | 'cast' | 'hook' | 'upper' | 'sweep' | 'trip'
   | 'drive' | 'hiccup' | 'reek' | 'summon' | 'ouroboros' | 'grabLow'
-  | 'body-punch' | 'low-kick' | 'crouch-punch' | 'crouch-knee' | 'crouch-kick' | 'throw-grab' | 'headbutt'
+  | 'body-punch' | 'low-kick' | 'crouch-punch' | 'crouch-knee' | 'crouch-kick' | 'throw-grab'
 
 type AttackLevel = 'high' | 'mid' | 'low' | 'overhead'
 type ImpactVisual = 'mire' | 'verdict' | 'scruff' | 'shag' | 'shoulder' | 'rule' | 'clipboard' | 'feedback' | 'microphone'
@@ -45,6 +47,7 @@ export interface ContactMove extends MoveTiming, HitDamage {
   readonly launch?: number
   readonly travel?: number
   readonly hitStun?: number
+  readonly lightDisorientation?: number
   readonly knockdown?: boolean
   readonly groundOnly?: boolean
   readonly throw?: boolean
@@ -63,6 +66,7 @@ type SpawnMove = MoveTiming & (
   | { readonly spawn: 'blink'; readonly distance: number }
   | { readonly spawn: 'rage'; readonly damageThreshold: number; readonly duration: number;
       readonly damageMultiplier: number; readonly speedMultiplier: number; readonly headbutt?: ContactMove;
+      readonly burst?: { readonly reach: number; readonly damage: number; readonly pushDistance: number };
       readonly combos?: readonly ComboDefinition[] }
 )
 

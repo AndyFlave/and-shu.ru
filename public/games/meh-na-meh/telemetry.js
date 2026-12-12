@@ -1,7 +1,7 @@
 'use strict';
 
 const combatReportVersion = 1;
-const combatRevision = '2026-12-12-katyukha-headbutt-arthur';
+const combatRevision = '2026-12-13-katyukha-rage-fixed-range';
 const maxRecordedMatches = 40;
 const maxRoundContacts = 1000;
 const combatAttackLabels = {
@@ -34,6 +34,7 @@ function combatControlState(fighter) {
   if (fighter.throwFrame?.held) return 'throw';
   if (fighter.anchorBind) return fighter.anchorBind.pull > 0 ? 'anchorPull' : 'hypnosis';
   if (fighter.downed) return 'downed';
+  if (fighter.stun && fighter.reaction?.disoriented) return 'lightDisorientation';
   if (fighter.stun) return fighter.guardStun ? 'blockStun' : 'hitStun';
   if (fighter.y < floor && !fighter.jumping) return 'launched';
   return null;
