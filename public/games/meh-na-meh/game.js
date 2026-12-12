@@ -2,6 +2,10 @@
 
 const canvas = document.querySelector('#arena');
 const context = canvas.getContext('2d');
+const baseArenaWidth = canvas.width;
+const arenaMargin = 44;
+const arenaBounds = { left: 0, right: baseArenaWidth };
+const stageBounds = { left: arenaMargin, right: baseArenaWidth - arenaMargin };
 const floor = 422;
 const roundLength = 60;
 const roundTarget = 2;
@@ -14,7 +18,6 @@ const arenas = [
   { id: 'lesopunkt', name: 'Лесопункт', music: 'assets/lesopunkt-boy.wav', snow: true }
 ];
 const roundTiming = { settle: .44, hold: 2.45, fadeIn: .28, fadeOut: .36 };
-const stageBounds = { left: 44, right: canvas.width - 44 };
 const keymap = [
   { left: ['KeyA'], right: ['KeyD'], jump: ['KeyW'], down: ['KeyS'], highPunch: ['KeyJ'], lowPunch: ['KeyK'], highKick: ['KeyL'], lowKick: ['KeyU'],
     block: ['KeyI'], run: ['KeyE'], backstep: ['KeyQ'], throw: ['KeyO'] },
@@ -34,7 +37,7 @@ const view = {
   opening: element('opening'), skipOpening: element('opening-skip'),
   veil: element('veil'), subtitle: element('subtitle'), title: element('title'), description: element('description'),
   action: element('action'), cue: element('cue'), timer: element('timer'), round: element('round'), wash: element('round-wash'),
-  pads: element('padStatus'), notice: element('notice'), sound: element('sound'), fullscreen: element('fullscreen'),
+  pads: element('padStatus'), sound: element('sound'), fullscreen: element('fullscreen'),
   names: [element('name1'), element('name2')], lines: element('duel-lines'),
   life: [element('life1'), element('life2')], wins: [element('wins1'), element('wins2')],
   hp: [element('hp1'), element('hp2')], stamina: [element('stamina1'), element('stamina2')],
@@ -52,8 +55,14 @@ const rosterView = {
 const guide = {
   dialog: element('move-guide'), open: element('open-guide'), close: element('close-guide'),
   tabs: element('guide-tabs'), legend: element('guide-legend'), content: element('guide-content'),
-  sections: element('guide-sections'), slot: 0, section: 0, resume: false
+  sections: element('guide-sections'), slot: 0, section: 0
 };
+const settings = {
+  dialog: element('settings-dialog'), open: element('open-settings'), close: element('close-settings'),
+  mainMenu: element('main-menu'), status: element('display-status'), shortcut: element('open-settings').querySelector('kbd')
+};
+const settingsOptions = [...settings.dialog.querySelectorAll('button')];
+const mainMenuTitle = [...view.title.childNodes];
 const guideCategories = ['Особые', '2 удара', '3–4 удара', '5 ударов'];
 const selectionTrack = new Audio('assets/vybor-boytsov.wav');
 selectionTrack.loop = true;
@@ -93,20 +102,40 @@ let shake = 0;
 let combatTime = 0;
 let lastFrame = 0;
 let lastHud = '';
-let noticeTimer;
 let audio;
 let muted = false;
 let needsSoundGesture = false;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const inArena = x => x >= arenaBounds.left && x <= arenaBounds.right;
 const has = (keys, list) => list.some(code => keys.has(code));
 const grounded = fighter => fighter.y >= floor && fighter.vy >= 0;
 const activeFight = () => !roundFade && (screen === 'intro' || screen === 'fight');
+const dialogOpen = () => settings.dialog.open || guide.dialog.open;
 const arenaScreens = new Set(['intro', 'fight', 'between', 'transition', 'finish', 'fatality', 'match']);
+
+function resizeArena({ width, height }) {
+  if (!width || !height) return;
+  const arenaWidth = clamp(Math.ceil(width * canvas.height / height), baseArenaWidth, 8192);
+  if (arenaWidth === canvas.width) return;
+
+  canvas.width = arenaWidth;
+  arenaBounds.left = (baseArenaWidth - arenaWidth) / 2;
+  arenaBounds.right = arenaBounds.left + arenaWidth;
+  stageBounds.left = arenaBounds.left + arenaMargin;
+  stageBounds.right = arenaBounds.right - arenaMargin;
+
+  const [first, second] = fighters;
+  const shift = clamp(0, stageBounds.left - Math.min(first.x, second.x),
+    stageBounds.right - Math.max(first.x, second.x));
+  for (const fighter of fighters) {
+    fighter.x = clamp(fighter.x + shift, stageBounds.left, stageBounds.right);
+  }
+}
 
 function resetArena() {
   fighters = lineup.map((slot, index) => ({
-    model: fighterRoster[slot], index, hp: maxHealth, x: canvas.width * (index ? .72 : .28), y: floor, face: index ? -1 : 1,
+    model: fighterRoster[slot], index, hp: maxHealth, x: baseArenaWidth * (index ? .72 : .28), y: floor, face: index ? -1 : 1,
     vy: 0, airX: 0, airTime: 0, airSpent: false, roll: 0, jumpUntil: 0, jumpDirection: 0,
     takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
     knock: 0, stun: 0, flash: 0, stride: 0,
@@ -191,17 +220,21 @@ function startRound() {
   syncTracks();
 }
 
+function resetMatch() {
+  wins = [0, 0];
+  revived = [false, false];
+  roundNumber = 1;
+  roundFade = null;
+  view.wash.style.opacity = '0';
+}
+
 function startMatch() {
   const music = arenas[arenaSlot].music;
   if (arenaTrack.getAttribute('src') !== music) {
     arenaTrack.src = music;
     arenaTrack.volume = 0;
   }
-  wins = [0, 0];
-  revived = [false, false];
-  roundNumber = 1;
-  roundFade = null;
-  view.wash.style.opacity = '0';
+  resetMatch();
   startRound();
 }
 
@@ -418,6 +451,25 @@ function dismissOpening() {
   if (focusMenu) view.action.focus({ preventScroll: true });
 }
 
+function returnToMainMenu() {
+  settings.dialog.close();
+  clearGameKeys();
+  dismissOpening();
+  screen = 'menu';
+  paused = false;
+  finale = null;
+  roundResult = null;
+  finishView.panel.hidden = true;
+  resetMatch();
+  resetArena();
+  showRoster(false);
+  showCue();
+  overlay('Сямгинский файтинг', '', 'Двое на одном экране. Бой до двух побед.', 'Выбрать бойцов');
+  view.title.replaceChildren(...mainMenuTitle);
+  view.action.focus({ preventScroll: true });
+  syncTracks();
+}
+
 function syncTracks() {
   for (const [track, playing] of [[selectionTrack, screen === 'roster'], [arenaTrack, arenaScreens.has(screen)]]) {
     if (!playing || muted) track.pause();
@@ -433,7 +485,7 @@ function syncTracks() {
 }
 
 function updateArenaVolume(dt) {
-  const target = paused || guide.dialog.open ? .075 : screen === 'match' ? .115 :
+  const target = paused || dialogOpen() ? .075 : screen === 'match' ? .115 :
     screen === 'finish' || screen === 'fatality' ? .14 :
     roundFade || screen === 'between' ? .19 : screen === 'intro' ? .25 : .37;
   const difference = target - arenaTrack.volume;
@@ -628,10 +680,32 @@ function toggleGuide() {
     guide.dialog.close();
     return;
   }
-  guide.resume = activeFight() && !paused;
-  if (guide.resume) togglePause();
+  if (settings.dialog.open) settings.dialog.close();
+  clearGameKeys();
   renderGuide(screen === 'roster' ? rosterCursor[rosterFocus] : lineup[0], 0);
   guide.dialog.showModal();
+}
+
+function openSettings() {
+  clearGameKeys();
+  settings.status.textContent = '';
+  settings.dialog.showModal();
+}
+
+function updateSettings(pads) {
+  const activeOption = settingsOptions.indexOf(document.activeElement);
+  if (pads.some(pad => pad.tap(xbox.b) || pad.tap(xbox.menu))) {
+    settings.dialog.close();
+  } else if (pads.some(pad => pad.tap(xbox.view))) {
+    toggleGuide();
+  } else if (pads.some(pad => pad.tap(xbox.a))) {
+    settingsOptions[activeOption]?.click();
+  } else {
+    const direction = Number(pads.some(pad => pad.directionTap('down'))) -
+      Number(pads.some(pad => pad.directionTap('up')));
+    if (!direction) return;
+    settingsOptions[(activeOption + direction + settingsOptions.length) % settingsOptions.length].focus();
+  }
 }
 
 function pickFighter(index, slot) {
@@ -888,8 +962,12 @@ function frame(stamp) {
   lastFrame = stamp;
   const pads = samplePads();
   const gamepadMenu = pads.some(pad => pad.tap(xbox.menu) || (!view.veil.hidden && pad.tap(xbox.a)));
-  if (!guide.dialog.open && !paused) advanceRoundFlow(dt);
-  if (screen === 'opening') {
+  const settingsShortcut = paused || screen === 'menu' || screen === 'roster';
+  if (settings.shortcut.hidden === settingsShortcut) settings.shortcut.hidden = !settingsShortcut;
+  if (!dialogOpen() && !paused) advanceRoundFlow(dt);
+  if (settings.dialog.open) {
+    updateSettings(pads);
+  } else if (screen === 'opening') {
     openingLeft -= dt;
     if (openingLeft <= 0 || tappedKeys.has('Enter') || tappedKeys.has('Escape') ||
       pads.some(pad => pad.tap(xbox.a) || pad.tap(xbox.menu))) dismissOpening();
@@ -902,6 +980,7 @@ function frame(stamp) {
     else if (pads.some(pad => pad.directions.up)) guide.dialog.scrollTop -= dt * 370;
     else if (pads.some(pad => pad.directions.down)) guide.dialog.scrollTop += dt * 370;
   } else if (pads.some(pad => pad.tap(xbox.view))) toggleGuide();
+  else if (settingsShortcut && pads.some(pad => pad.tap(xbox.y))) openSettings();
   else if (screen === 'finish' || screen === 'fatality') updateFinish(dt, pads);
   else if (screen === 'roster') updateRoster(pads);
   else if (tappedKeys.has('Escape') && activeFight()) togglePause();
@@ -930,6 +1009,7 @@ window.addEventListener('keydown', event => {
     }
     return;
   }
+  if (settings.dialog.open) return;
   if (!gameKeys.has(event.code) || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.code === 'Enter' && event.target instanceof HTMLButtonElement && event.target !== view.action) return;
   event.preventDefault();
@@ -946,20 +1026,22 @@ window.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('keyup', event => heldKeys.delete(event.code));
-window.addEventListener('blur', () => {
+function clearGameKeys() {
   heldKeys.clear();
   tappedKeys.clear();
   crouchedAttackKeys.clear();
+}
+window.addEventListener('blur', () => {
+  clearGameKeys();
   if (activeFight() && !paused) togglePause();
 });
 view.action.addEventListener('click', activate);
 view.skipOpening.addEventListener('click', () => { unlockSound(); dismissOpening(); });
 guide.open.addEventListener('click', toggleGuide);
 guide.close.addEventListener('click', () => guide.dialog.close());
-guide.dialog.addEventListener('close', () => {
-  if (guide.resume && paused) togglePause();
-  guide.resume = false;
-});
+settings.open.addEventListener('click', openSettings);
+settings.close.addEventListener('click', () => settings.dialog.close());
+settings.mainMenu.addEventListener('click', returnToMainMenu);
 rosterView.back.addEventListener('click', leaveRoster);
 rosterView.change.addEventListener('click', openRoster);
 rosterView.fight.addEventListener('click', fightWithSelection);
@@ -1004,18 +1086,29 @@ view.sound.addEventListener('click', () => {
   syncTracks();
 });
 view.fullscreen.addEventListener('click', async () => {
+  const exiting = Boolean(document.fullscreenElement);
+  if (!exiting && navigator.userActivation?.isActive === false) {
+    view.fullscreen.focus();
+    settings.status.textContent = 'Чтобы развернуть игру, нажмите Enter на клавиатуре или щёлкните по этой кнопке мышью.';
+    return;
+  }
   try {
-    if (document.fullscreenElement) await document.exitFullscreen();
+    if (exiting) await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();
+    settings.dialog.close();
   } catch {
-    view.notice.textContent = 'Во весь экран — F11';
-    view.notice.hidden = false;
-    clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { view.notice.hidden = true; }, 2500);
+    settings.status.textContent = exiting ? 'Выйти из полноэкранного режима можно клавишей Esc.' :
+      'Браузер не включил полноэкранный режим. На компьютере можно нажать F11.';
   }
 });
-document.addEventListener('fullscreenchange', () => view.fullscreen.setAttribute('aria-pressed', String(Boolean(document.fullscreenElement))));
+document.addEventListener('fullscreenchange', () => {
+  const fullscreen = Boolean(document.fullscreenElement);
+  view.fullscreen.setAttribute('aria-pressed', String(fullscreen));
+  view.fullscreen.textContent = fullscreen ? 'Выйти из полноэкранного режима' : 'Во весь экран';
+});
+view.stage.style.setProperty('--floor-position', (100 * floor / canvas.height) + '%');
 populateGuide();
 renderArena(arenas[arenaSlot]);
 resetArena();
+new ResizeObserver(([entry]) => resizeArena(entry.contentRect)).observe(view.stage);
 requestAnimationFrame(frame);

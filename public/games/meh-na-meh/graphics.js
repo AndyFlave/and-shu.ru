@@ -430,7 +430,7 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
   else ctx.translate(Math.sin(clock * 113) * shake, 0);
   if (snowing) {
     for (const flake of snow) {
-      const x = (flake.x + clock * flake.speed * .72) % canvas.width;
+      const x = (flake.x * canvas.width / baseArenaWidth + clock * flake.speed * .72) % canvas.width;
       const y = (flake.y + clock * flake.speed) % canvas.height;
       ctx.fillStyle = '#d8ebe0';
       ctx.globalAlpha = flake.alpha;
@@ -438,6 +438,7 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     }
   }
   ctx.globalAlpha = 1;
+  ctx.translate(-arenaBounds.left, 0);
   if (finale?.executing) {
     drawFatality(ctx, fighters, floor, finale);
     ctx.restore();

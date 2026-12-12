@@ -221,7 +221,7 @@ function drawProtocolFinale(ctx, scene) {
   }
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, 0, ctx.canvas.width, floor + 4);
+  ctx.rect(arenaBounds.left, 0, ctx.canvas.width, floor + 4);
   ctx.clip();
   drawFinaleDuel(ctx, scene);
   ctx.restore();
@@ -263,15 +263,10 @@ function drawFatality(ctx, fighters, floor, finale) {
   const winner = fighters[finale.winner];
   const loser = fighters[1 - finale.winner];
   const face = finale.face;
-  const center = ctx.canvas.width * .5;
+  const center = (arenaBounds.left + arenaBounds.right) * .5;
   const slide = finaleEase(finaleBeat(time, 0, .14));
   const winnerX = winner.x + (center - face * 108 - winner.x) * slide;
   const loserX = loser.x + (center + face * 82 - loser.x) * slide;
-  const tint = ctx.createRadialGradient(center, floor - 101, 82, center, floor - 94, 440);
-  tint.addColorStop(0, '#0a0c0d26');
-  tint.addColorStop(1, '#080b10b9');
-  ctx.fillStyle = tint;
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   finale.script.draw(ctx, { floor, face, time,
     winner: { fighter: winner, x: winnerX, y: floor, opacity: 1, turn: 0, pose: 'idle' },
     loser: { fighter: loser, x: loserX, y: floor, opacity: 1, turn: 0, pose: 'hit-back' }

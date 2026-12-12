@@ -391,7 +391,7 @@ function flyProjectiles(dt, hits) {
     const step = shot.move.projectile * dt;
     const travelling = (shot.end - from) * shot.face > step;
     shot.x = travelling ? from + shot.face * step : shot.end;
-    if (shot.x < 0 || shot.x > canvas.width) return false;
+    if (!inArena(shot.x)) return false;
     const target = fighters[1 - shot.owner];
     const width = target.model.width * .74 + 10;
     if (Math.min(from, shot.x) > target.x + width || Math.max(from, shot.x) < target.x - width) return travelling;
@@ -470,7 +470,7 @@ function moveAnchor(thread, target, dt, hits) {
     thread.life = target.guard && target.face === -thread.face ? .12 : .30;
     hits.push({ target, move: anchorHit, face: thread.face, x: target.x, y: thread.y, color: thread.color });
   }
-  return thread.settled || (Math.abs(thread.x - thread.start) < 290 && thread.x >= 0 && thread.x <= canvas.width);
+  return thread.settled || (Math.abs(thread.x - thread.start) < 290 && inArena(thread.x));
 }
 
 function moveArthur(cat, target, dt, hits) {
@@ -487,7 +487,7 @@ function moveArthur(cat, target, dt, hits) {
     cat.life = .18;
     hits.push({ target, move: arthurHit, face: cat.face, x: target.x, y: floor - 27, color: cat.color });
   }
-  return cat.settled || (cat.x >= 0 && cat.x <= canvas.width && Math.abs(cat.x - cat.start) <= 318);
+  return cat.settled || (inArena(cat.x) && Math.abs(cat.x - cat.start) <= 318);
 }
 
 function movePortal(portal, target, dt, hits) {

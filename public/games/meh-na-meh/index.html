@@ -15,15 +15,6 @@
 </head>
 <body>
   <main class="cabinet">
-    <header class="top">
-      <a class="wordmark" href="./index.html" aria-label="Мех на мех, главное меню"><span class="mark" aria-hidden="true">╱╱</span> МЕХ НА МЕХ</a>
-      <div class="utilities">
-        <button id="open-guide" type="button">Приёмы <span>View</span></button>
-        <button id="sound" type="button" aria-pressed="true">Звук <span>вкл</span></button>
-        <button id="fullscreen" type="button" aria-pressed="false">Во весь экран <span aria-hidden="true">⛶</span></button>
-      </div>
-    </header>
-
     <section class="stage" aria-label="Арена">
       <canvas id="arena" width="1100" height="510" aria-label="Игровое поле для двух бойцов"></canvas>
       <div class="hud">
@@ -100,34 +91,51 @@
       </div>
       <div class="round-wash" id="round-wash" aria-hidden="true"></div>
       <div class="arena-label"><span aria-hidden="true"></span> <b id="arena-name"></b></div>
-      <p class="notice" id="notice" role="status" hidden></p>
+      <button class="secondary settings-trigger" id="open-settings" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">
+        Настройки <kbd class="xbox-key" data-button="Y" hidden>Y</kbd>
+      </button>
     </section>
+  </main>
 
+  <dialog class="game-dialog" id="settings-dialog" aria-labelledby="settings-title">
+    <div class="guide-head">
+      <h2 id="settings-title">Настройки</h2>
+      <button class="secondary" id="close-settings" type="button">Закрыть</button>
+    </div>
+    <div class="settings-actions">
+      <button class="secondary" id="fullscreen" type="button" aria-pressed="false" autofocus>Во весь экран</button>
+      <button class="secondary" id="sound" type="button" aria-pressed="true">Звук <span>вкл</span></button>
+      <button class="secondary" id="open-guide" type="button" aria-haspopup="dialog" aria-controls="move-guide">Приёмы <kbd>View / F2</kbd></button>
+      <button class="secondary" id="main-menu" type="button">Главное меню</button>
+    </div>
+    <p class="settings-status" id="display-status" role="status"></p>
     <section class="controls" aria-label="Управление">
       <div class="controls-player gamepads">
-        <h2>Xbox <span id="padStatus">0 / 2</span></h2>
+        <h3>Xbox <span id="padStatus">0 / 2</span></h3>
         <p><kbd>Крестовина / левый стик</kbd> Движение <kbd>↑</kbd> Прыжок</p>
         <p><kbd class="xbox-key" data-button="X">X</kbd> Рука вверх <kbd class="xbox-key" data-button="A">A</kbd> Рука вниз <kbd class="xbox-key" data-button="Y">Y</kbd> Нога вверх <kbd class="xbox-key" data-button="B">B</kbd> Нога вниз</p>
         <p class="block-help"><kbd>RT</kbd> Блок, удерживать правый курок <kbd>↓ + RT</kbd> Нижний блок</p>
         <p><kbd>RB</kbd> Бег <kbd>LB</kbd> Отскок <kbd>LT</kbd> Бросок</p>
         <p><kbd>Menu</kbd> Пауза <kbd>View</kbd> Приёмы</p>
+        <p><kbd>↑ / ↓</kbd> Пункт меню <kbd class="xbox-key" data-button="A">A</kbd> Выбрать <kbd class="xbox-key" data-button="B">B</kbd> Закрыть</p>
       </div>
       <div class="controls-player first">
-        <h2><span>1P</span> Клавиатура</h2>
+        <h3><span>1P</span> Клавиатура</h3>
         <p><kbd>W A S D</kbd> Движение</p>
         <p><kbd>J</kbd> ВК <kbd>K</kbd> НК <kbd>L</kbd> ВП <kbd>U</kbd> НП <kbd>I</kbd> Блок</p>
         <p><kbd>E</kbd> Бег <kbd>Q</kbd> Отскок <kbd>O</kbd> Бросок</p>
       </div>
       <div class="controls-player second">
-        <h2><span>2P</span> Клавиатура</h2>
+        <h3><span>2P</span> Клавиатура</h3>
         <p><kbd>↑ ← ↓ →</kbd> Движение</p>
         <p><kbd>Num 1</kbd> ВК <kbd>2</kbd> НК <kbd>3</kbd> ВП <kbd>4</kbd> НП <kbd>0</kbd> Блок</p>
         <p><kbd>Num +</kbd> Бег <kbd>Num -</kbd> Отскок <kbd>Num Enter</kbd> Бросок</p>
       </div>
     </section>
-    <footer><span><kbd>↓, ↑</kbd> Восходящий хук <kbd>Назад + B</kbd> Подножка <kbd>↑ + ← / →</kbd> Сальто</span><span>Клавиатура <kbd>F2</kbd> Приёмы <kbd>Esc</kbd> Пауза</span></footer>
-  </main>
-  <dialog id="move-guide" aria-labelledby="guide-title">
+    <p class="guide-instructions"><kbd>↓, ↑</kbd> Восходящий хук <kbd>Назад + B</kbd> Подножка <kbd>↑ + ← / →</kbd> Сальто</p>
+    <p class="guide-instructions"><kbd>F2</kbd> Приёмы <kbd>Esc</kbd> Пауза</p>
+  </dialog>
+  <dialog class="game-dialog" id="move-guide" aria-labelledby="guide-title">
     <div class="guide-head">
       <h2 id="guide-title">Приёмы бойцов</h2>
       <button type="button" class="secondary" id="close-guide" autofocus>Закрыть</button>
