@@ -23,6 +23,86 @@ test('a bot runs to close free space, walks when short on energy and retreats fr
   assert.deepEqual(copy(decide(bot, { ...scene, gap: 74 })), { walk: -1 })
 })
 
+test('a bot responds to the wet anchor telegraph with a run or a directional jump', () => {
+  const bot=createBot('neutral',()=>.5)
+  const token={}
+  const threat={token,run:true,jump:'back'}
+  decide(bot,{...scene,wetAnchorEscape:threat})
+  assert.deepEqual(copy(decide(bot,{...scene,time:1.3,wetAnchorEscape:threat})), {walk:1,run:true,cancel:true})
+  assert.deepEqual(copy(decide(bot,{...scene,time:1.4,wetAnchorEscape:{...threat,run:false}})),
+    {keys:['back','up'],spacing:0,cancel:true})
+  assert.deepEqual(copy(decide(bot,{...scene,time:1.5,wetAnchored:true})), {walk:1,run:false})
+})
+
+test('a bot favors a ranged follow-up that fits the wet anchor window', () => {
+  const fresh=()=>createBot('neutral',()=>.5)
+  const view={...scene,gap:270,rivalRecovery:0,rivalStun:0,rivalApproaching:true}
+  const shot={id:'spit',family:'special',min:190,max:450,anchorFollowUp:true,damage:13,value:5,ranged:true,
+    startup:.27,travelTime:.27,recovery:.31,input:{keys:['down','forward','lowKick'],hold:.27}}
+  const alternative={...shot,id:'ouroboros',anchorFollowUp:false,value:7,input:{keys:['down','down','highKick']}}
+  assert.deepEqual(copy(decide(fresh(),{...view,options:[shot,alternative]})),shot.input)
+  assert.deepEqual(copy(decide(fresh(),{...view,options:[{...shot,anchorFollowUp:false},alternative]})),alternative.input)
+  assert.deepEqual(copy(decide(fresh(),{...view,options:[{...shot,interruption:{damage:15,lead:.16,closing:true}}]})),
+    {walk:1,run:true})
+})
+
+test('a space-control fighter can cross in time to keep the corner from closing', () => {
+  const bot=createBot('neutral',()=>.5)
+  const view={...scene,gap:210,room:102,rivalSide:1,rivalRecovery:.31,rivalStun:0,blockRecovery:0,
+    kitingRange:{min:244,max:348},spaceExit:true}
+  assert.deepEqual(copy(decide(bot,view)),
+    {keys:['forward','up'],spacing:0,cancel:true})
+  const punish={id:'highKick',family:'kick',min:0,max:220,contactTime:.14,startup:.12,recovery:.20,
+    travelTime:0,value:0,damage:14,input:{keys:['highKick']}}
+  assert.deepEqual(copy(decide(createBot('neutral',()=>.5),{...view,blockRecovery:.2,options:[punish]})),punish.input)
+})
+
+test('a bot with a spacing toolkit keeps its range and backsteps against an approach', () => {
+  const tool = { id: 'summon', spaceTool: true, min: 195, max: 410, startup: .55, travelTime: .25, recovery: .4,
+    family: 'special', value: 0, damage: 1, input: { keys: ['down', 'back', 'highPunch'] } }
+  const view = { ...scene, gap: 210, preferredMax: 235, spaceRange: 245, options: [tool] }
+  const fresh = () => createBot('neutral', () => .5)
+  assert.deepEqual(copy(decide(fresh(), view)), {})
+  assert.deepEqual(copy(decide(fresh(), { ...view, gap: 167, rivalApproaching: true })), { backstep: true })
+  assert.deepEqual(copy(decide(fresh(), { ...view, gap: 325 })), { walk: 1, run: true })
+})
+
+test('a charged projectile toolkit retreats to its own range and selects the held shot there', () => {
+  const fresh=()=>createBot('neutral',()=>.5)
+  const shot={id:'spit', min:242,max:450,spacingCast:true,family:'special',ranged:true,
+    startup:.40,recovery:.32,travelTime:.35,damage:13,value:5,input:{keys:['down','forward','lowKick'],hold:.4}}
+  const range={...scene,kitingRange:{min:242,max:367},rivalRecovery:0,rivalStun:0,options:[shot]}
+  assert.deepEqual(copy(decide(fresh(),{...range,gap:170,rivalApproaching:true})),{backstep:true})
+  assert.deepEqual(copy(decide(fresh(),{...range,gap:220})),{walk:-1})
+  assert.deepEqual(copy(decide(fresh(),{...range,gap:295})),shot.input)
+  assert.deepEqual(copy(decide(fresh(),{...range,gap:340,options:[]})),{walk:1,run:true})
+  const jab={id:'jab', family:'hand',contactTime:.12,opener:true,damage:12,startup:.12,recovery:.18,
+    min:0,max:180,travelTime:0,value:0,input:{keys:['highPunch']}}
+  assert.deepEqual(copy(decide(fresh(),{...range,gap:174,options:[shot,jab]})),jab.input)
+})
+
+test('a bot can trade space for a summon and keeps blocking a stream at the correct height', () => {
+  const bot=createBot('neutral',()=>.5)
+  const summon={ id:'summon',family:'special',safeSummon:true,min:235,max:390,startup:.54,recovery:.4,
+    travelTime:.62,damage:13,value:0,input:{keys:['down','down','lowPunch']} }
+  assert.deepEqual(copy(decide(bot,{...scene,gap:210,summonRetreat:true})),{walk:-1})
+  assert.deepEqual(copy(decide(bot,{...scene,time:1.13,gap:260,options:[summon]})),summon.input)
+  assert.notDeepEqual(copy(decide(bot,{...scene,time:1.63,gap:260,options:[summon]})),summon.input)
+  const threat={token:{},kind:'summon',level:'low',eta:.25}
+  decide(bot,{...scene,time:2,threat})
+  const next={...threat,token:{},level:'overhead',eta:.15}
+  assert.deepEqual(copy(decide(bot,{...scene,time:2.17,threat:next})),{block:true,down:false,cancel:true})
+})
+
+test('bots can punish a downed rival only with an exception allowed by the move', () => {
+  const view = { ...scene, gap: 210, rivalDown: true, rivalDodge: true, rivalStun: .40 }
+  const move = { id: 'arc', min: 70, max: 265, startup: .10, travelTime: .115, recovery: .3,
+    family: 'special', value: 8, damage: 5, input: { keys: ['down', 'forward', 'lowKick'] } }
+  const fresh = () => createBot('neutral', () => .5)
+  assert.notDeepEqual(copy(decide(fresh(), { ...view, options: [move] })), move.input)
+  assert.deepEqual(copy(decide(fresh(), { ...view, options: [{ ...move, hitsProne: true }] })), move.input)
+})
+
 test('a visible low attack is blocked after a reaction delay and a throw can trigger a backstep', () => {
   const bot = createBot('neutral', () => .5)
   const low = { ...scene, gap: 90, threat: { token: {}, level: 'low', eta: .12 } }
@@ -142,6 +222,70 @@ test('a bot jumps in against a crouching guard or over an approaching low attack
   assert.deepEqual(copy(decide(bot,crouching)),{keys:['forward','up'],spacing:0})
   const low={...scene,time:3,gap:170,threat:{token:{},level:'low',eta:.24,projectile:true}}
   assert.deepEqual(copy(decide(bot,low)),{keys:['forward','up'],spacing:0})
+})
+
+test('a cornered bot crosses first and uses an air strike after changing sides', () => {
+  const bot=createBot('neutral',()=>.5)
+  const corner={...scene,room:25,gap:170,roomPressure:true,cornerJump:true,rivalSide:1}
+  decide(bot,corner)
+  assert.deepEqual(copy(decide(bot,{...corner,time:1.26,rivalRecovery:.3})),
+    {keys:['forward','up'],spacing:0,cancel:true})
+  const inFlight={...corner,time:1.6,ready:false,inFlight:true,airContact:{highKick:.12}}
+  assert.deepEqual(copy(decide(bot,inFlight)),{})
+  assert.deepEqual(copy(decide(bot,{...inFlight,rivalSide:-1})),{keys:['highKick']})
+})
+
+test('a bot leaves a cloud between ticks and guards when a tick is too close to jump', () => {
+  const bot=createBot('neutral',()=>.5)
+  const cloud={token:{},kind:'cloud',level:'low',eta:.06}
+  const inCloud={...scene,threat:cloud,cloudExit:{direction:'back',eta:.06}}
+  assert.deepEqual(copy(decide(bot,inCloud)),{block:true,down:true,cancel:true})
+  assert.deepEqual(copy(decide(bot,{...inCloud,time:1.12,threat:{...cloud,eta:.29},cloudExit:{direction:'back',eta:.29}})),
+    {keys:['back','up'],spacing:0,cancel:true})
+  const airborne={...scene,time:1.25,ready:false,canGuard:false,inFlight:true,cloudCovered:true,airContact:{highKick:.12}}
+  assert.deepEqual(copy(decide(bot,airborne)),{})
+  assert.deepEqual(copy(decide(bot,{...airborne,cloudCovered:false})),{keys:['highKick']})
+  assert.deepEqual(copy(decide(bot,{...inCloud,time:1.3,cloudExit:{walk:1,eta:.26}})),
+    {walk:1,run:true,cancel:true})
+})
+
+test('a possible air special earns a jump while a strong reachable ground hit takes priority', () => {
+  const bot=createBot('neutral',()=>.5)
+  const opportunity={...scene,time:2,gap:187,jumpAttack:{dive:true}}
+  const quick={id:'kick',family:'kick',min:0,max:220,startup:.12,recovery:.12,travelTime:0,
+    contactTime:.13,damage:26,value:2,input:{keys:['highKick']}}
+  assert.deepEqual(copy(decide(bot,{...opportunity,options:[quick]})),quick.input)
+  assert.deepEqual(copy(decide(bot,{...opportunity,time:3})),{keys:['forward','up'],spacing:0,cancel:true})
+  assert.deepEqual(copy(decide(bot,{...opportunity,time:5})),{walk:1,run:true})
+})
+
+test('a grounded bot guards against a visible imminent overhead attack from the air', () => {
+  const bot=createBot('neutral',()=>.5)
+  const attack={token:{},airborne:true,level:'overhead',eta:.1}
+  assert.deepEqual(copy(decide(bot,{...scene,threat:attack})),{block:true,cancel:true})
+  assert.deepEqual(copy(decide(bot,{...scene,ready:false,canGuard:false,threat:attack})),{})
+})
+
+test('a bot takes a confirmed combo opening during its neutral cooldown and defends when threatened', () => {
+  const bot=createBot('neutral',()=>.5)
+  bot.nextAction=5
+  const comboReply={id:'highPunch',family:'hand',input:{keys:['highPunch']}}
+  assert.deepEqual(copy(decide(bot,{...scene,comboReply})),comboReply.input)
+  assert.deepEqual(copy(decide(bot,{...scene,comboApproach:true})),{walk:1,run:true})
+  const threat={token:{},kind:'kick',eta:.07,level:'low'}
+  const firstView={...scene,comboReply,threat:{...threat,eta:.13}}
+  decide(bot,firstView)
+  assert.deepEqual(copy(decide(bot,{...scene,time:1.06,comboReply,threat})),{block:true,down:true,cancel:true})
+  assert.deepEqual(copy(decide(bot,{...scene,ready:false,canGuard:false,comboReply,threat})),{})
+})
+
+test('a bot reserves the air special for punish windows and limits risky repeats', () => {
+  const bot=createBot('neutral',()=>.5)
+  const dive={eta:.13,keys:['down','forward','highKick'],high:true,punish:false}
+  const airborne={...scene,ready:false,canGuard:false,inFlight:true,airContact:{highPunch:null},airDive:dive}
+  assert.deepEqual(copy(decide(bot,airborne)),{keys:dive.keys,spacing:2})
+  assert.deepEqual(copy(decide(bot,{...airborne,time:3.5})),{})
+  assert.deepEqual(copy(decide(bot,{...airborne,time:5,airDive:{...dive,punish:true}})),{keys:dive.keys,spacing:2})
 })
 
 test('double elimination removes exactly five entrants after two losses and resets the final when needed', () => {

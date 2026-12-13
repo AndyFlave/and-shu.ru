@@ -33,14 +33,25 @@ const spritePoses = {
   'block-stand': .50, 'block-crouch': .49, 'hit-back': .53, 'hit-air': .51, upper: .49, trip: .29,
   'hiccup-ready': .49, 'hiccup-gasp': .50, 'hiccup-out': .45, 'hiccup-recoil': .50,
   'serpent-guide': .44, 'serpent-lift': .43, 'serpent-toss': .38,
+  'serpent-pull': .50, 'serpent-backswing': .47, 'serpent-roll': .46,
+  soaked: .50, 'swamp-melt': .46, 'swamp-pool': .47,
   'rage-shout': .50, 'headbutt-windup': .50, headbutt: .50, 'headbutt-recover': .50,
+  'low-grip-back-right': .43, 'low-grip-back-left': .43, 'low-grip-held': .47, 'low-grip-shaken': .48,
+  'spit-up': .50, 'swamp-dive': .44, 'swamp-grab': .43, 'swamp-stomp': .52,
+  'katana-reach': .4633, 'katana-draw': .4618, 'katana-load': .5303, 'katana-release': .4092,
+  'katana-swing': .4699, 'katana-raise': .4484, 'katana-chop': .4744, 'katana-cut': .4986,
+  'prone-rest': .52, 'prone-compress': .52, 'prone-twist': .52, 'swamp-plant': .50, 'swamp-rebound': .50,
   anchor: .43, verdict: .38, scruff: .40, shoulder: .50, stone: .45, clipboard: .45,
   blink: .50, microphone: .44
 };
 const commonPoses = ['idle', 'guard', 'jab', 'kick', 'cast', 'hook', 'sweep', 'tuck', 'land',
   'block-stand', 'block-crouch', 'hit-back', 'hit-air', 'upper', 'trip',
-  'body-punch', 'low-kick', 'crouch-punch', 'crouch-knee', 'crouch-kick', 'trip-windup', 'guard-high', 'guard-low', 'throw-grab'];
+  'body-punch', 'low-kick', 'crouch-punch', 'crouch-knee', 'crouch-kick', 'trip-windup', 'guard-high', 'guard-low', 'throw-grab',
+  'prone-rest', 'prone-compress', 'prone-twist'];
 const headbuttPoses = { startup: 'headbutt-windup', active: 'headbutt', recovery: 'headbutt-recover' };
+const lowGripPose = face => face > 0 ? 'low-grip-back-right' : 'low-grip-back-left';
+const lowGripHands = { 'low-grip-back-right': [.94, .56], 'low-grip-back-left': [.936, .558] };
+const lowGripSocket = [.43, .60];
 const fighterSprites = new Map(fighterRoster.map(fighter => [
   fighter.id,
   Object.fromEntries([...commonPoses, ...(fighter.specialPoses ?? [])].map(pose => {
@@ -51,6 +62,12 @@ const fighterSprites = new Map(fighterRoster.map(fighter => [
 ]));
 const ouroborosSprite = new Image();
 ouroborosSprite.src = 'assets/ouroboros-beast.webp';
+const wetRunFrames = ['run-one', 'run-two', 'run-three', 'run-four'];
+const wetChildSprites = Object.fromEntries([...wetRunFrames, 'high', 'leap', 'crawl', 'rise'].map(pose => {
+  const image = new Image();
+  image.src = 'assets/wet-child-' + pose + '.webp';
+  return [pose, image];
+}));
 const arthurSprites = Object.fromEntries(Object.keys(arthurAssists).map(action => {
   const image = new Image();
   image.src = 'assets/arthur-' + action + '.webp';
@@ -58,8 +75,17 @@ const arthurSprites = Object.fromEntries(Object.keys(arthurAssists).map(action =
 }));
 const ragingArthurSprite = new Image();
 ragingArthurSprite.src = 'assets/arthur-rage.webp';
+const katanaSprite = new Image();
+katanaSprite.src = 'assets/tanya-katana-weapon.webp';
+const katanaScabbard = new Image();
+katanaScabbard.src = 'assets/tanya-katana-scabbard.webp';
 
 function abilityPose(strike) {
+  if (strike.move.pose === 'grabLow' && strike.elapsed >= strike.move.startup * .82 &&
+      strike.elapsed < strike.move.startup + strike.move.active) return lowGripPose(strike.face);
+  if (strike.move.pose === 'spit-up' || (strike.spitAt !== undefined &&
+      strike.elapsed >= strike.spitAt - .075 && strike.elapsed < strike.spitAt + .16)) return 'spit-up';
+  if (strike.move.pose === 'swamp-dive') return 'swamp-dive';
   if (strike.move.pose === 'hiccup') {
     const time = strike.elapsed - strike.move.startup;
     if (time < -.085) return 'hiccup-ready';
@@ -69,7 +95,14 @@ function abilityPose(strike) {
     return beat < .068 ? 'hiccup-out' : beat < .123 ? 'hiccup-recoil' : 'hiccup-gasp';
   }
   if (strike.move.pose === 'ouroboros') {
-    return strike.elapsed < .30 ? 'serpent-lift' : strike.elapsed < strike.move.startup ? 'serpent-toss' : 'serpent-guide';
+    if (strike.elapsed < strike.move.startup * .41) return 'serpent-pull';
+    if (strike.elapsed < strike.move.startup) return 'serpent-backswing';
+    return strike.elapsed < strike.move.startup + .29 ? 'serpent-roll' : null;
+  }
+  if (strike.move.pose === 'wet-ritual') {
+    const time = strike.elapsed;
+    if (time < .23) return 'soaked';
+    return time < .46 ? 'swamp-melt' : 'swamp-pool';
   }
   if (strike.move.pose === 'anchor' && strike.elapsed >= .10 && strike.elapsed <= .51) return 'anchor';
   if (strike.move.pose === 'rage-shout' && strike.elapsed >= strike.move.startup * .45) return 'rage-shout';
@@ -77,7 +110,7 @@ function abilityPose(strike) {
 }
 
 function fighterSpriteSize(model, idle, frame) {
-  const scale = model.heightCm * (182 / 175) / idle.naturalHeight;
+  const scale = fighterScale * model.heightCm * (182 / 175) / idle.naturalHeight;
   const weightAtReferenceHeight = model.weightKg * (175 / model.heightCm) ** 2;
   const widthScale = (weightAtReferenceHeight / 80) ** .35;
   return {
@@ -106,37 +139,55 @@ function strikeTransition(fighter, phase) {
 }
 
 function fighterFrame(fighter, staggerTime = null) {
+  if (fighter.wetRitual) return null;
   const { model, strike, reaction, throwFrame } = fighter;
   const sprites = fighterSprites.get(model.id);
   if (!sprites?.idle.naturalWidth) return null;
   const moving = fighter.walking && fighter.hp > 0;
-  const stride = moving ? Math.sin(fighter.stride) : 0;
-  const rollTime = fighter.airTime / (2 * model.jump / gravity);
+  const fallen = grounded(fighter) && (fighter.downed || !fighter.hp);
+  const proneRecoil = fighter.proneHitAt === undefined ? Infinity : combatTime - fighter.proneHitAt;
+  const floorPose = reaction?.prone && fighter.downed && reaction.age < .34
+    ? (reaction.age < .13 ? 'prone-compress' : 'prone-twist')
+    : 'prone-rest';
+  const movementPose = fighter.movementPose ?? 1;
+  const stride = moving ? Math.sin(fighter.stride) * movementPose : 0;
+  const jumpProgress = fighter.airTime / (2 * model.jump / jumpGravity);
   const contactPhase = strike && isContactMove(strike.move) ? strikePhase(strike) : null;
   const headbutt = strike?.move.pose === 'headbutt';
-  const rolling = fighter.roll && (!strike || contactPhase === 'startup') && rollTime > .12 && rollTime < .77;
-  let pose = fighter.takeoff || fighter.landing ? 'land' : rolling ? 'tuck' : fighter.crouch ? 'guard' : 'idle';
-  const delivery = strike && (contactPhase ? contactPhase === 'active' :
+  const tucked = fighter.jumping && jumpProgress > .14 && jumpProgress < .84;
+  const recoveryAge = contactPhase === 'recovery' ? strike.elapsed - strike.move.startup - strike.move.active : 0;
+  const followThroughTime = contactPhase === 'recovery' ? Math.min(.058, strike.move.recovery * .20) : 0;
+  const followThrough = followThroughTime > recoveryAge && !fighter.jumping;
+  let pose = fighter.takeoff || fighter.landing ? 'land' : tucked ? 'tuck' : fighter.crouch ? 'guard' : 'idle';
+  const delivery = strike && (contactPhase ? contactPhase === 'active' || followThrough :
     strike.elapsed > strike.move.startup * .62 &&
     strike.elapsed < strike.move.startup + strike.move.active + strike.move.recovery * .36);
-  const special = strike && abilityPose(strike);
+  const katana = strike && katanaAnimation(strike);
+  const special = katana?.pose ?? (strike && abilityPose(strike));
   const transition = contactPhase && !headbutt && !delivery && !special ? strikeTransition(fighter, contactPhase) : null;
   if (staggerTime !== null) pose = 'hit-back';
-  else if (throwFrame) pose = throwFrame.pose;
+  else if (throwFrame) pose = sprites[throwFrame.pose]?.naturalWidth ? throwFrame.pose :
+    (throwFrame.held ? 'hit-air' : 'throw-grab');
+  else if (fallen && proneRecoil < .18) pose = proneRecoil < .086 ? 'prone-compress' : 'prone-twist';
+  else if (fallen && sprites[floorPose]?.naturalWidth) pose = floorPose;
   else if (headbutt) {
     const phasePose = headbuttPoses[contactPhase];
     pose = sprites[phasePose]?.naturalWidth ? phasePose : 'idle';
   }
   else if (special) pose = special;
   else if (delivery) {
-    pose = { drive: 'cast', reek: 'guard', summon: 'cast', grabLow: 'anchor', trip: 'sweep' }[strike.move.pose] ?? strike.move.pose;
+    if (fighter.jumping) pose = strike.move.pose === 'kick' ? 'crouch-kick' : 'crouch-punch';
+    else if (strike.move.pose === 'grabLow') pose = 'idle';
+    else pose = { drive: 'cast', reek: 'guard', summon: 'cast', trip: 'sweep' }[strike.move.pose] ?? strike.move.pose;
   } else if (transition?.pose) {
     pose = transition.pose;
   } else if (fighter.guard) {
     const guardPose = fighter.crouch ? 'guard-low' : 'guard-high';
     pose = sprites[guardPose]?.naturalWidth ? guardPose : fighter.crouch ? 'block-crouch' : 'block-stand';
+  } else if (!strike && !fighter.stun && fighter.wetReturnAt !== undefined && combatTime - fighter.wetReturnAt < .16) {
+    pose = 'soaked';
   } else if (fighter.hp && reaction?.kind === 'grabbed') {
-    const grabbedPose = model.grabbedPose;
+    const grabbedPose = fighter.stun && reaction.strongDisorientation ? 'low-grip-shaken' : model.grabbedPose;
     pose = grabbedPose && sprites[grabbedPose]?.naturalWidth ? grabbedPose : 'hit-back';
   } else if (fighter.hp && fighter.anchorBind && !fighter.downed && grounded(fighter)) {
     pose = fighter.anchorBind.pull > 0 ? 'hit-back' : 'idle';
@@ -153,15 +204,21 @@ function fighterFrame(fighter, staggerTime = null) {
   const step = moving ? Math.abs(stride) * 2 : 0;
   const released = pose === 'hit-air' && !fighter.downed && !grounded(fighter) ? reaction?.releasePose : null;
   const recoiling = pose === 'hit-back' || pose === 'hit-air' || reaction?.kind === 'grabbed';
-  const face = throwFrame?.face ?? released?.face ?? (recoiling && reaction ? -reaction.from : strike?.face ?? fighter.face);
-  let x = Math.round(fighter.x);
-  let y = Math.round(fighter.y - step);
+  const onFloor = pose.startsWith('prone-');
+  const face = throwFrame?.face ?? released?.face ??
+    (onFloor && reaction ? reaction.from : recoiling && reaction ? -reaction.from : strike?.face ?? fighter.face);
+  const swordPose = katana?.pose === pose;
+  let x = swordPose ? fighter.x : Math.round(fighter.x);
+  let y = swordPose ? fighter.y - step : Math.round(fighter.y - step);
+  x += throwFrame?.offsetX ?? 0;
+  y += throwFrame?.offsetY ?? 0;
   let angle = 0;
+  const prone = onFloor ? 1 : throwFrame?.prone ?? (fallen ? 1 : 0);
   if (staggerTime !== null) {
     angle = reducedMotion.matches ? -.13 : -.13 + Math.sin(staggerTime * 6) * .10;
   } else if (throwFrame || released) {
     angle = throwFrame?.angle ?? released.angle + reaction.spin * Math.min(.30, reaction.age);
-    if (throwFrame?.held || released) {
+    if (!onFloor && (throwFrame?.held || released)) {
       const pivot = height * .48;
       x -= Math.sin(angle) * pivot * face;
       y += (Math.cos(angle) - 1) * pivot;
@@ -179,37 +236,89 @@ function fighterFrame(fighter, staggerTime = null) {
     const pivot = height * .44;
     x -= Math.sin(angle) * pivot * face;
     y += (Math.cos(angle) - 1) * pivot;
-  } else if ((!fighter.hp && grounded(fighter)) || fighter.downed) {
+  } else if (fallen && !onFloor) {
     x += 17 * face;
     y += 7;
-    angle = -.80;
+    angle = reaction?.prone ? -1.43 : -1.24;
   } else if (pose === 'hit-air' && reaction?.kind === 'trip') angle = -.22;
   else if (reaction?.kind === 'grabbed') angle = .21;
   else if (pose === 'hit-back') {
     angle = (reaction?.finisher ? -.22 : -.055) * (reaction ? Math.max(0, 1 - reaction.age / reaction.length) : 1);
   }
-  else if (rolling && !reducedMotion.matches) {
-    const turn = clamp((rollTime - .12) / .65, 0, 1);
-    const pivot = model.height * .45;
+  else if (tucked && !delivery && fighter.roll && !reducedMotion.matches) {
+    const turn = clamp((jumpProgress - .14) / .70, 0, 1);
+    const pivot = height * .50;
     angle = fighter.roll * face * Math.PI * 2 * turn * turn * (3 - 2 * turn);
     x -= Math.sin(angle) * pivot * face;
     y += (Math.cos(angle) - 1) * pivot;
   }
   else if (delivery && strike.move.pose === 'upper') angle = -.045;
-  else if (delivery && strike.move.pose === 'grabLow') angle = .17;
+  else if (pose === 'low-grip-shaken' && !reducedMotion.matches) {
+    angle = .085 * (easeGrapple(reaction.age / .13) - .8 * easeGrapple((reaction.age - .23) / .32));
+  }
   else if (delivery && strike.move.pose === 'hook') angle = .075;
   else if (delivery && strike.move.pose === 'drive') angle = model.poseRotation?.drive ?? -.12;
   else if (delivery && strike.move.pose === 'verdict') angle = .10;
   else if (delivery && strike.move.pose === 'trip' && !reducedMotion.matches) {
     angle = .06 * clamp((strike.elapsed - strike.move.startup) / strike.move.active, 0, 1);
   }
-  else if (delivery && !grounded(fighter) && pose === 'kick') angle = .21;
+  else if (delivery && fighter.jumping && pose === 'crouch-kick') angle = .12;
+  else if (pose === 'swamp-dive') angle = .18;
+  else if (pose === 'spit-up' && strike?.move.lowSpit && strike.move.damage <= 6) angle = .12;
   else if (transition) angle = transition.angle;
   else if (fighter.guard && reaction?.kind === 'guard') angle = -.035 * Math.min(1, (reaction.length - reaction.age) * 10);
-  else if (fighter.running) angle = .18 + stride * .045;
+  else if (fighter.running) angle = .18 * movementPose + stride * .045;
   else if (fighter.backstep) angle = -.17;
   else if (moving) angle = stride * .045;
-  return { frame, x, y, face, angle, width, height, drawX: -width * spritePoses[pose], drawY: 3 - height };
+  if (followThrough && !special && !headbutt) {
+    const recoil = clamp(recoveryAge / followThroughTime, 0, 1);
+    x -= face * (1 + recoil * 8);
+    angle += reducedMotion.matches ? 0 : recoil * .075;
+  }
+  const view = { frame, pose, x, y, face, angle, width, height, drawX: -width * spritePoses[pose], drawY: 3 - height,
+    katana: katana?.pose === pose ? katana : null };
+  if (prone) lowerProneFrame(view, prone);
+  if (pose === 'low-grip-shaken') view.y += floor + 3 - frameBottom(view);
+  if (fighter.jumping) keepJumpInFrame(view);
+  return view;
+}
+
+function posePoint(fighter, [u, v]) {
+  const view = fighterFrame(fighter);
+  if (!view) return null;
+  return framePoint(view, u, v);
+}
+
+function framePoint(view, u, v) {
+  const body = { ...view, cos: Math.cos(view.angle), sin: Math.sin(view.angle) };
+  return silhouettePoint(body, view.drawX + u * view.width, view.drawY + v * view.height);
+}
+
+function proneSupport(fighter, u, pose) {
+  const view = fighterFrame(pose ? { ...fighter, throwFrame: { ...fighter.throwFrame, pose } } : fighter);
+  if (!view) return null;
+  const row = spriteSilhouette(view.frame)?.rows.find(({left,right}) => u >= left && u <= right);
+  return framePoint(view, u, (row?.top ?? .50) + .05);
+}
+
+function proneHalfWidth(model) {
+  const sprites = fighterSprites.get(model.id);
+  if (!sprites?.idle.naturalWidth) return 88;
+  const poses = ['prone-rest', 'prone-compress', 'prone-twist'];
+  return Math.max(...poses.map(pose => {
+    const frame = sprites[pose];
+    return frame?.naturalWidth ? fighterSpriteSize(model, sprites.idle, frame).width * .53 : 88;
+  }));
+}
+
+function gripPoint(fighter) {
+  const initialGrip = {
+    nikitos: [.82, .25], shushun: [.83, .20], katyukha: [.83, .18],
+    tanya: [.84, .19], lyokha: [.82, .19], sanya: [.84, .21]
+  };
+  const turnGrip = { 'trip-windup': [.66,.38], scruff: [.82,.28], 'swamp-grab': [.79,.66], 'swamp-dive': [.84,.41] };
+  const pose = fighter.throwFrame?.pose;
+  return turnGrip[pose] ?? initialGrip[fighter.model.id] ?? [.81,.22];
 }
 
 function transformFighterFrame(ctx, view) {
@@ -218,28 +327,146 @@ function transformFighterFrame(ctx, view) {
   if (view.angle) ctx.rotate(view.angle);
 }
 
-function drawFighter(ctx, fighter, mirror, staggerTime = null) {
+const katanaBlade = { tip: 92, pommel: -12, guard: 15, rise: 8, depth: 8 };
+const katanaGripPoints = {
+  'katana-reach': [.3700, .0970], 'katana-draw': [.3887, .0348], 'katana-load': [.2030, .0886],
+  'katana-swing': [.8671, .0896], 'katana-release': [.8983, .2245],
+  'katana-raise': [.3156, .0364], 'katana-chop': [.8038, .0965], 'katana-cut': [.9251, .3700]
+};
+const scabbardAngle = 2.08;
+const katanaCutContactAngle = -.55;
+const katanaCutEndAngle = .09;
+const katanaThrowAngles = [[0, scabbardAngle], [.56, scabbardAngle], [.70, 1.34], [.85, .42], [1, 0]];
+const katanaCutAngles = [[0, -1.92], [.59, -1.92], [.83, -1.23], [1, katanaCutContactAngle]];
+
+function katanaAngleAt(keys, progress) {
+  const t = clamp(progress, 0, 1);
+  const next = Math.max(1, keys.findIndex(([at]) => at >= t));
+  const [startTime, startAngle] = keys[next - 1];
+  const [endTime, endAngle] = keys[next];
+  return startAngle + (endAngle - startAngle) * (t - startTime) / (endTime - startTime);
+}
+
+function katanaAnimation(strike) {
+  const { move, elapsed } = strike;
+  const { pose, startup, active, recovery } = move;
+  const progress = elapsed / startup;
+  if (pose === 'katana-throw') {
+    if (progress >= 1) return { pose: elapsed < startup + active + .08 ? 'katana-release' : 'idle' };
+    const frame = progress < .20 ? 'katana-reach' : progress < .38 ? 'katana-draw' : progress < .57 ? 'katana-raise' :
+      progress < .73 ? 'katana-load' : progress < .88 ? 'katana-swing' : 'katana-release';
+    return { pose: frame, angle: katanaAngleAt(katanaThrowAngles, progress),
+      exposed: clamp((progress - .20) / .37, 0, 1), behind: progress < .70 };
+  }
+  if (pose !== 'katana-slash') return null;
+  if (progress < .23) return { pose: 'katana-reach', angle: scabbardAngle, exposed: 0, behind: true };
+  if (progress < 1) return { pose: progress < .68 ? 'katana-raise' : 'katana-chop',
+    angle: katanaAngleAt(katanaCutAngles, progress), exposed: 1 };
+  const afterContact = elapsed - startup;
+  const swing = 1 - (1 - clamp(afterContact / (active * .72), 0, 1)) ** 2;
+  const afterSwing = afterContact - active;
+  if (afterSwing < recovery * .78) return { pose: 'katana-cut',
+    angle: katanaCutContactAngle + (katanaCutEndAngle - katanaCutContactAngle) * swing, exposed: 1 };
+  return { pose: 'katana-reach', angle: scabbardAngle, exposed: 0, behind: true };
+}
+
+function drawKatana(ctx, exposed = 1) {
+  if (!katanaSprite.naturalWidth) return;
+  const { tip, pommel, guard, rise, depth } = katanaBlade;
+  const visibleTip = guard + (tip - guard) * exposed;
+  if (exposed < 1) {
+    ctx.beginPath();
+    ctx.rect(pommel, -rise, visibleTip - pommel, rise + depth);
+    ctx.clip();
+  }
+  ctx.drawImage(katanaSprite, pommel, -rise, tip - pommel, rise + depth);
+}
+
+function katanaReleasePoint(fighter) {
+  const view = fighterFrame(fighter);
+  if (view?.pose !== 'katana-release') return null;
+  return framePoint(view, ...katanaGripPoints[view.pose]);
+}
+
+function heldKatana(view) {
+  const { katana } = view;
+  if (katana?.angle === undefined) return null;
+  const [u,v] = katanaGripPoints[view.pose];
+  return { ...katana, x: view.drawX + u * view.width, y: view.drawY + v * view.height };
+}
+
+function drawScabbard(ctx, fighter, view) {
+  if (!view.katana || !katanaScabbard.naturalWidth) return;
+  const sprites = fighterSprites.get(fighter.model.id);
+  const reach = sprites['katana-reach'];
+  if (!reach?.naturalWidth) return;
+  const { width, height } = fighterSpriteSize(fighter.model, sprites.idle, reach);
+  const [u,v] = katanaGripPoints['katana-reach'];
+  const x = (u - spritePoses['katana-reach']) * width;
+  const y = 3 + (v - 1) * height;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(scabbardAngle);
+  ctx.scale(fighterScale, fighterScale);
+  ctx.drawImage(katanaScabbard, katanaBlade.guard, -4.5, 86, 9);
+  ctx.restore();
+}
+
+function drawHeldKatana(ctx, blade) {
+  ctx.save();
+  ctx.translate(blade.x, blade.y);
+  ctx.rotate(blade.angle);
+  ctx.scale(fighterScale, fighterScale);
+  ctx.filter = 'none';
+  ctx.shadowBlur = 0;
+  drawKatana(ctx, blade.exposed);
+  ctx.restore();
+}
+
+function drawFighter(ctx, fighter, mirror, staggerTime = null, handOnly = false) {
   const view = fighterFrame(fighter, staggerTime);
   if (!view) return;
   ctx.save();
   transformFighterFrame(ctx, view);
+  if (handOnly) {
+    const [u,v] = gripPoint(fighter);
+    ctx.beginPath();
+    ctx.ellipse(view.drawX + u * view.width, view.drawY + v * view.height, 19, 17, 0, 0, Math.PI * 2);
+    ctx.clip();
+  }
   const filters = [];
+  const blade = heldKatana(view);
+  drawScabbard(ctx, fighter, view);
+  if (blade?.behind) drawHeldKatana(ctx, blade);
   if (rageActive(fighter)) {
     ctx.shadowColor = '#f47143';
     ctx.shadowBlur = 17;
   }
-  if (fighter.flash > .02 && !fighter.guard && fighter.reaction?.kind !== 'guard') filters.push('brightness(1.38)');
+  if (fighter.flash > 0 && !fighter.throwFrame && !fighter.guard && fighter.reaction?.kind !== 'guard') {
+    filters.push('brightness(' + (1 + .23 * clamp(fighter.flash / .12, 0, 1)) + ')');
+  }
+  if (fighter.swampPoison) filters.push('sepia(.20)', 'saturate(1.12)');
   if (mirror && fighter.index === 1) filters.push('hue-rotate(35deg)', 'saturate(.76)');
   if (filters.length) ctx.filter = filters.join(' ');
   ctx.drawImage(view.frame, view.drawX, view.drawY, view.width, view.height);
+  if (blade && !blade.behind) {
+    drawHeldKatana(ctx, blade);
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(blade.x, blade.y, 7 * fighterScale, 5 * fighterScale, blade.angle, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(view.frame, view.drawX, view.drawY, view.width, view.height);
+    ctx.restore();
+  }
   if (fighter.stun && fighter.reaction?.disoriented) {
     ctx.filter = 'none';
     ctx.shadowBlur = 0;
     const turn = reducedMotion.matches ? 0 : fighter.reaction.age * 22;
     for (let index = 0; index < 3; index++) {
       const orbit = turn + index * Math.PI * 2 / 3;
-      const x = 14 * Math.cos(orbit);
-      const y = view.drawY - 8 + 5 * Math.sin(orbit);
+      const x = 19 * Math.cos(orbit);
+      const y = view.drawY - 11 + 6 * Math.sin(orbit);
+      ellipse(ctx, '#503419c0', x, y, 6, 6);
       shape(ctx, '#ffe3a1', [[x - 4, y], [x, y - 4], [x + 4, y], [x, y + 4]]);
     }
   }
@@ -256,40 +483,133 @@ function drawFighter(ctx, fighter, mirror, staggerTime = null) {
 }
 
 function drawOuroboros(ctx, hazard) {
-  const flight = hazard.phase === 'fling';
-  const fire = hazard.phase === 'fire';
-  const fireLength = 196 * Math.min(1, hazard.phaseTime / .11);
-  ellipse(ctx, '#8bae6a6b', 0, floor - hazard.y, 43, 6);
-  ctx.save();
-  ctx.scale(hazard.face, 1);
+  const fused = hazard.phase === 'fuse';
+  const heat = fused ? Math.min(1, hazard.phaseTime / serpentFuse) : 0;
+  ellipse(ctx, '#1b231a84', 0, floor - hazard.y, 30, 5);
+  if (fused) {
+    ctx.strokeStyle = heat > .62 ? '#db985bc0' : '#db985b70';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, serpentRadius, 5 + heat * 4, 0, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
   if (ouroborosSprite.naturalWidth) {
     ctx.save();
-    if (flight && !reducedMotion.matches) {
-      ctx.translate(0, -31);
-      ctx.rotate(Math.PI * 2 * clamp(hazard.phaseTime / .49, 0, 1));
-      ctx.translate(0, 31);
-    }
-    if (fire && hazard.phaseTime > .22) ctx.globalAlpha = clamp((.31 - hazard.phaseTime) / .09, 0, 1);
-    ctx.drawImage(ouroborosSprite, -47, -83, 94, 86);
+    ctx.translate(0, -29 * serpentScale);
+    ctx.scale(hazard.face * serpentScale, serpentScale);
+    if (!reducedMotion.matches) ctx.rotate(hazard.rotation);
+    ctx.drawImage(ouroborosSprite, -30, -29, 60, 58);
     ctx.restore();
   }
-  if (!flight) {
-    const heat = fire ? 1 : Math.min(1, hazard.phaseTime / .29);
-    ellipse(ctx, '#f2723f55', 31, -52, 4 + heat * 13, 3 + heat * 9);
-    ellipse(ctx, '#fff0b9', 34, -52, 2 + heat * 3, 1 + heat * 2);
+  if (fused) ellipse(ctx, '#ffd48694', 0, -26, 4 + 8 * heat, 3 + 6 * heat);
+}
+
+function drawSerpentBlast(ctx, effect) {
+  const { x, y, life, serpentBlast: area } = effect;
+  const width = area.right - area.left;
+  const radius = width / 2;
+  const height = y - area.top;
+  const phase = 1 - life / serpentBlastLife;
+  ctx.save();
+  const glow = ctx.createLinearGradient(0, area.top, 0, y);
+  glow.addColorStop(0, '#ffbb6c00');
+  glow.addColorStop(.85, '#da764e72');
+  glow.addColorStop(1, '#ffc78525');
+  ctx.globalAlpha = (1 - phase) ** 2;
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.ellipse(x, y, radius, height, 0, Math.PI, 2 * Math.PI);
+  ctx.fill();
+  ellipse(ctx, '#c17949a2', x, y - 2, radius, 10 + phase * 7);
+  ctx.strokeStyle = '#ffc989';
+  ctx.lineWidth = 2;
+  for (const layer of [.70, .91, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(x, y - 3, radius * layer, 6 + layer * 10, 0, 0, Math.PI * 2);
+    ctx.stroke();
   }
-  if (fire) {
-    const flicker = Math.sin(hazard.phaseTime * 90);
-    for (const [index, origin] of [[34, -52], [30, -46]].entries()) {
-      const [x, y] = origin;
-      const end = x + fireLength;
-      const rise = index ? 1.5 : -1;
-      shape(ctx, '#e44b2aa6', [[x - 7, y], [x + 24, y - 7], [end, y - 5 + flicker], [end, y + 6], [x + 21, y + 7]]);
-      shape(ctx, '#ffd36e', [[x, y - 2], [end - 3, y + rise], [end, y + rise + 2], [x, y + 2]]);
-      ellipse(ctx, '#fff0aa89', end, y + rise, 6, 3);
-    }
+  ellipse(ctx, '#ffe29db0', x, y - 16, 22 * (1 - phase) + 4, 10 * (1 - phase) + 3);
+  ctx.globalAlpha = 1 - phase;
+  for (let index = 0; index < 14; index++) {
+    const side = index % 2 ? -1 : 1;
+    const spread = .65 + (index % 7) * .058;
+    const lift = .36 + (index % 5) * .17;
+    const travel = reducedMotion.matches ? .63 : 1 - (1 - phase) ** 3;
+    ctx.save();
+    ctx.translate(x + side * radius * spread * travel, y - 12 - height * lift * Math.sin(travel * Math.PI));
+    if (!reducedMotion.matches) ctx.rotate(index + phase * side * 4);
+    shape(ctx, index % 3 ? '#514332' : '#879356', [[-9,1],[-5,-5],[4,-4],[8,0],[1,6]]);
+    shape(ctx, index % 3 ? '#d5a267' : '#decd86', [[-6,0],[-4,-4],[4,-3],[2,1]]);
+    ctx.restore();
   }
   ctx.restore();
+}
+
+function drawWetChild(ctx, child) {
+  ellipse(ctx, '#81926760', 0, floor - child.y + 2, 26, 4);
+  if (child.wait > .11) return;
+  const emerging = child.wait > 0;
+  const pose = emerging ? 'rise' : child.airborne ? child.style :
+    child.style === 'crawl' ? 'crawl' : wetRunFrames[Math.floor(child.gait) % wetRunFrames.length];
+  const sprite = wetChildSprites[pose];
+  if (!sprite?.naturalWidth) return;
+  ctx.globalAlpha = emerging ? .65 * (1 - child.wait / .11) : Math.min(.95, child.life * 2.8);
+  ctx.scale(child.face, 1);
+  const scale = child.type === 'wetChild' ? .42 * 1.025 : .42;
+  const width = sprite.naturalWidth * scale;
+  const height = sprite.naturalHeight * scale;
+  ctx.drawImage(sprite, -width * .53, -height + 2, width, height);
+}
+
+function drawWetAnchorMark(ctx, x) {
+  ellipse(ctx, '#a9dbca36', x, floor + 1, 33, 7);
+  ellipse(ctx, '#a9dbca69', x, floor + 1, 16, 3);
+}
+
+function drawWetAnchorChildren(ctx, hazard, target) {
+  for (const side of [-1, 1]) {
+    ctx.save();
+    const holding = hazard.holding;
+    const x = holding ? target.x + side * 34 * fighterScale : hazard.x + side * 19;
+    const y = holding ? target.y + side * 2 : floor + side * 3;
+    ctx.translate(x, y);
+    ctx.scale(holding ? .74 : .88, holding ? .74 : .88);
+    drawWetChild(ctx, { type: 'wetChild', y, face: holding ? -side : hazard.face,
+      life: hazard.life, style: holding ? 'crawl' : 'run', gait: hazard.age * 21 + side + 1 });
+    ctx.restore();
+  }
+}
+
+function drawSwampSpit(ctx, shot) {
+  const progress = shot.landingTime ? Math.min(1, shot.elapsed / shot.landingTime) : 0;
+  const vy = shot.landingTime
+    ? (floor - 17 - shot.releaseY - 300 * (1 - 2 * progress)) / shot.landingTime
+    : shot.elapsed * shot.move.lob.gravity - shot.move.lob.riseSpeed;
+  ctx.rotate(Math.atan2(vy, shot.move.projectile ?? 480));
+  const drag = Math.sin(shot.elapsed * 27);
+  ctx.fillStyle = '#aabc9fd0';
+  ctx.beginPath();
+  ctx.moveTo(-60, 9 + drag * 6);
+  ctx.bezierCurveTo(-31, 12, -16, -14, 3, -9);
+  ctx.bezierCurveTo(17, -11, 20, -1, 15, 5);
+  ctx.bezierCurveTo(8, 14, -4, 5, -19, 9);
+  ctx.bezierCurveTo(-38, 17, -49, 11, -60, 9 + drag * 6);
+  ctx.fill();
+  ctx.fillStyle = '#e6ead1';
+  ctx.beginPath();
+  ctx.moveTo(-34, 3);
+  ctx.quadraticCurveTo(-10, -5, 5, -6);
+  ctx.quadraticCurveTo(16, -6, 13, 0);
+  ctx.quadraticCurveTo(3, -1, -3, 3);
+  ctx.quadraticCurveTo(-20, 1, -34, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#d7e5b075';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(6, 7);
+  ctx.quadraticCurveTo(-16, 23 + drag * 8, -54, 18);
+  ctx.stroke();
+  for (let i = 0; i < 4; i++) ellipse(ctx, '#cae2a99e', -20 - 11 * i, 8 + i * 5 + drag * 3, 4 - .6 * i, 1.6);
 }
 
 function drawHiccupWave(ctx, wave) {
@@ -310,8 +630,8 @@ function drawHiccupWave(ctx, wave) {
 }
 
 function drawAnchor(ctx, thread, owner, clock) {
-  const startX = owner.x + thread.face * 31 - thread.x;
-  const startY = owner.y - 133 - thread.y;
+  const startX = owner.x + thread.face * 31 * fighterScale - thread.x;
+  const startY = owner.y - 133 * fighterScale - thread.y;
   ctx.globalAlpha = thread.settled ? Math.min(1, thread.life * 9) : 1;
   for (let index = 0; index < 7; index++) {
     const lane = index - 3;
@@ -396,8 +716,8 @@ function drawShagArc(ctx, fighter) {
   const progress = (elapsed - move.startup + .035) / (move.active + .08);
   if (progress < 0 || progress > 1) return;
   ctx.save();
-  ctx.translate(fighter.x + face * 23, fighter.y - move.height);
-  ctx.scale(face, 1);
+  ctx.translate(fighter.x + face * 23 * fighterScale, fighter.y - move.height * fighterScale);
+  ctx.scale(face * fighterScale, fighterScale);
   ctx.globalAlpha = Math.sin(Math.PI * progress) * .68;
   ctx.strokeStyle = '#ed9bbf';
   ctx.lineWidth = 3;
@@ -435,15 +755,25 @@ function drawPortal(ctx, portal) {
 }
 
 function drawRuleWave(ctx, shot) {
-  ctx.lineWidth = 2.5;
-  const remaining = clamp(Math.abs(shot.end - shot.x) / 42, 0, 1);
-  for (let wave = 0; wave < 3; wave++) {
-    ctx.globalAlpha = remaining * (.86 - wave * .19);
-    ctx.strokeStyle = shot.color;
+  const fade = clamp(Math.abs(shot.end - shot.x) / 44, 0, 1);
+  const growth = clamp(shot.elapsed / .13, 0, 1);
+  const wake = ctx.createLinearGradient(-115, 0, 12, 0);
+  wake.addColorStop(0, '#ffb33a00');
+  wake.addColorStop(.78, '#ffb33a42');
+  wake.addColorStop(1, '#fff0b8d0');
+  ctx.globalAlpha = fade;
+  shape(ctx, wake, [[-115, -3], [-69, -11], [-37, -8], [-15, -20], [12, -9], [18, 0],
+    [11, 10], [-12, 16], [-44, 9], [-79, 10]]);
+  for (let wave = 0; wave < 4; wave++) {
+    ctx.globalAlpha = fade * (1 - wave * .20);
+    ctx.strokeStyle = wave === 0 ? '#fff1be' : shot.color;
+    ctx.lineWidth = wave === 0 ? 4 : 2;
     ctx.beginPath();
-    ctx.ellipse(-wave * 16, 0, 8 + wave * 2, 14 + wave * 5, 0, -1.32, 1.32);
+    ctx.ellipse(6 - wave * 20, 0, 10 + wave * 3, 11 + growth * 8 + wave * 3, 0, -1.36, 1.36);
     ctx.stroke();
   }
+  ctx.globalAlpha = fade * .78;
+  ellipse(ctx, '#fff5ce', -17, 0, 29, 2.6);
 }
 
 function drawStageFeedback(ctx, effect) {
@@ -493,6 +823,13 @@ function drawBlinkEcho(ctx, effect) {
 }
 
 function drawHazard(ctx, hazard, clock, fighters) {
+  if (hazard.type === 'wetAnchor') {
+    if (!hazard.holding) {
+      drawWetAnchorMark(ctx, hazard.aim.origin);
+      drawWetAnchorChildren(ctx, hazard, fighters[1 - hazard.owner]);
+    }
+    return;
+  }
   ctx.save();
   ctx.translate(hazard.x, hazard.y);
   if (hazard.type === 'hiccup') {
@@ -520,33 +857,18 @@ function drawHazard(ctx, hazard, clock, fighters) {
     drawArthur(ctx, hazard);
   } else if (hazard.type === 'portal') {
     drawPortal(ctx, hazard);
-  } else {
-    ctx.globalAlpha = Math.min(.88, hazard.life);
-    ellipse(ctx, '#91bca183', 0, 1, 25 + Math.sin(clock * 8) * 3, 4);
-    if (hazard.wait > 0) {
-      ctx.restore();
-      return;
-    }
-    const step = Math.sin(hazard.gait) * 8;
-    ctx.scale(hazard.face, 1);
-    ellipse(ctx, '#74958063', 0, 1, 21, 4);
-    shape(ctx, '#2e514d', [[-11, -25], [-4, -26], [-7 + step, -5], [-2 + step, -1], [-13 + step, 0]]);
-    shape(ctx, '#426b5f', [[2, -24], [8, -24], [9 - step, -3], [15 - step, -1], [4 - step, 1]]);
-    shape(ctx, '#628d7c', [[-7, -47], [9, -47], [14, -36], [24, -31], [20, -27], [13, -29], [16, -18], [-14, -19], [-11, -37]]);
-    shape(ctx, '#779c8b', [[-13, -53], [-8, -66], [3, -70], [12, -65], [16, -54], [7, -46], [-8, -48]]);
-    shape(ctx, '#203835', [[-1, -60], [11, -63], [16, -54], [7, -49], [0, -50]]);
-    ellipse(ctx, '#daf3d7', 9, -56, 2, 1);
-    ellipse(ctx, '#80b9b37c', -step - 14, -3, 9, 2);
+  } else if (hazard.type === 'summon' || hazard.type === 'wetChild') {
+    drawWetChild(ctx, hazard);
   }
   ctx.restore();
 }
 
-function drawCollisionBoxes(ctx, fighters) {
+function drawCollisionBoxes(ctx, fighters, effects) {
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1.4;
   for (const fighter of fighters) {
-    if (!fighter.hp || fighter.downed) continue;
+    if (!fighter.hp || fighter.downed || fighter.wetRitual) continue;
     const body = hurtbox(fighter);
     ctx.save();
     transformFighterFrame(ctx, body);
@@ -587,14 +909,21 @@ function drawCollisionBoxes(ctx, fighters) {
     ctx.fillStyle = '#fff4db';
     ctx.fillText(label, center, top - 5);
   }
+  for (const effect of effects) {
+    if (!effect.serpentBlast) continue;
+    const area = effect.serpentBlast;
+    const active = effect.life >= serpentBlastLife - 1 / 60;
+    ctx.strokeStyle = active ? '#ff6764' : '#ffd186';
+    ctx.setLineDash(active ? [] : [5, 3]);
+    ctx.strokeRect(area.left, area.top, area.right - area.left, area.bottom - area.top);
+  }
   ctx.restore();
 }
 
-function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, clock, shake, snowing, finale = null, showCollisionBoxes = false) {
+function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, clock, snowing, finale = null, showCollisionBoxes = false) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.save();
   if (reducedMotion.matches) clock = 0;
-  else ctx.translate(Math.sin(clock * 113) * shake, 0);
   if (snowing) {
     for (const flake of snow) {
       const x = (flake.x * canvas.width / baseArenaWidth + clock * flake.speed * .72) % canvas.width;
@@ -611,16 +940,30 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     ctx.restore();
     return;
   }
+  for (const fighter of fighters) {
+    if (fighter.strike?.wetAnchorAim) drawWetAnchorMark(ctx, fighter.strike.wetAnchorAim.origin);
+    if (fighter.strike?.portalX !== undefined && !fighter.strike.landed) {
+      ctx.save();
+      ellipse(ctx, '#b88aff68', fighter.strike.portalX, floor - 4, portalRadius, 4);
+      ctx.restore();
+    }
+  }
   for (const hazard of hazards) drawHazard(ctx, hazard, clock, fighters);
   for (const fighter of fighters) {
-    const distance = Math.min(1, (floor - fighter.y) / 140);
-    ellipse(ctx, '#10171091', fighter.x, floor + 1, 52 - distance * 19, 9 - distance * 3);
-    ellipse(ctx, '#0f100f5c', fighter.x, floor + 2, 35 - distance * 14, 6);
+    if (fighter.wetRitual) continue;
+    const height = floor - fighter.y - (fighter.throwFrame?.held ? fighter.throwFrame.offsetY ?? 0 : 0);
+    const distance = clamp(height / 140, 0, 1);
+    ellipse(ctx, '#10171091', fighter.x, floor + 1, (52 - distance * 19) * fighterScale, 9 - distance * 3);
+    ellipse(ctx, '#0f100f5c', fighter.x, floor + 2, (35 - distance * 14) * fighterScale, 6);
   }
   const mirror = fighters[0].model.id === fighters[1].model.id;
   const grabInProgress = fighters[0].strike?.move.grip && fighters[1].reaction?.kind === 'grabbed';
+  const grab = activeThrow;
   const firstHolding = fighters[0].throwFrame && !fighters[0].throwFrame.held;
-  for (const fighter of grabInProgress || firstHolding ? [fighters[1], fighters[0]] : fighters) {
+  const order = grab ? (grab.swampDive || grab.lowGrip ? [grab.hit.target, grab.hit.source] : [grab.hit.source, grab.hit.target]) :
+    grabInProgress || firstHolding ? [fighters[1], fighters[0]] : fighters;
+  for (const fighter of order) {
+    if (fighter.wetRitual) continue;
     drawFighter(ctx, fighter, mirror, finale && fighter.index !== finale.winner ? finale.elapsed : null);
     if (mirror && fighter.hp) {
       ctx.fillStyle = fighter.index ? '#a1d9cf' : '#ebcb79';
@@ -628,6 +971,12 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
       ctx.textAlign = 'center';
       ctx.fillText((fighter.index + 1) + 'P', fighter.x, floor + 18);
     }
+  }
+  if (grab?.showHands) drawFighter(ctx, grab.hit.source, mirror, null, true);
+  for (const hazard of hazards) {
+    if (hazard.type !== 'wetAnchor' || !hazard.holding) continue;
+    const target = fighters[1 - hazard.owner];
+    if (!target.wetRitual) drawWetAnchorChildren(ctx, hazard, target);
   }
   for (const fighter of fighters) {
     drawCatAssist(ctx, fighter);
@@ -637,17 +986,75 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     ctx.save();
     ctx.translate(shot.x, shot.y);
     ctx.scale(shot.face, 1);
-    if (shot.move.visual === 'rule') {
+    if (shot.move.visual === 'swamp-spit') {
+      drawSwampSpit(ctx, shot);
+    } else if (shot.move.visual === 'katana') {
+      ctx.scale(fighterScale, fighterScale);
+      drawKatana(ctx);
+    } else if (shot.move.visual === 'rule') {
       drawRuleWave(ctx, shot);
-      ctx.restore();
-      continue;
+    } else {
+      shape(ctx, '#344c39ad', [[-58, 12], [-40, 4], [-27, 8], [-15, 0], [-2, 4], [4, -14], [18, -9], [24, 7], [11, 13]]);
+      shape(ctx, shot.color, [[-31, 8], [-10, 4], [-1, -6], [8, -15], [20, -8], [26, 3], [15, -3], [6, 8]]);
+      ellipse(ctx, '#d8e9ba9c', -16, 8, 24, 2);
     }
-    shape(ctx, '#344c39ad', [[-58, 12], [-40, 4], [-27, 8], [-15, 0], [-2, 4], [4, -14], [18, -9], [24, 7], [11, 13]]);
-    shape(ctx, shot.color, [[-31, 8], [-10, 4], [-1, -6], [8, -15], [20, -8], [26, 3], [15, -3], [6, 8]]);
-    ellipse(ctx, '#d8e9ba9c', -16, 8, 24, 2);
     ctx.restore();
   }
   for (const effect of effects) {
+    if (effect.wetTrail) {
+      ctx.save();
+      const progress = 1 - effect.life / .24;
+      const end = effect.x + (effect.arrival - effect.x) * Math.min(1, progress * 4);
+      ctx.globalAlpha = (1 - progress) * .8;
+      ctx.fillStyle = '#9baf62';
+      ctx.beginPath();
+      ctx.moveTo(effect.x, effect.y);
+      ctx.quadraticCurveTo((effect.x + end) / 2, effect.y - 15, end, effect.y);
+      ctx.quadraticCurveTo((effect.x + end) / 2, effect.y + 7, effect.x, effect.y);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+    if (effect.serpentBlast) {
+      drawSerpentBlast(ctx, effect);
+      continue;
+    }
+    if (effect.wetPool) {
+      ctx.save();
+      const progress = 1 - effect.life / .72;
+      ctx.globalAlpha = Math.min(1, effect.life * 5);
+      const spread = 47 + 12 * progress;
+      ellipse(ctx, '#687644a6', effect.x, effect.y + 7, spread, 8 + 5 * progress);
+      for (let index = 0; index < 12; index++) {
+        const x = effect.x + Math.cos(index * 2.4) * spread;
+        const y = effect.y - Math.sin(Math.PI * progress) * (18 + index * 6);
+        ellipse(ctx, '#9aae69', x, y, 2 + index % 4, 2 + progress * 5);
+      }
+      ctx.restore();
+      continue;
+    }
+    if (effect.threadTrip) {
+      const { source, target, face, life } = effect;
+      for (const offset of [-14, 14]) {
+        const x = target.x + offset;
+        const y = target.y - 27 * fighterScale;
+        ctx.save();
+        ctx.translate(x, y);
+        drawAnchor(ctx, { x, y, face, life, settled: true }, source, clock);
+        ctx.restore();
+      }
+      continue;
+    }
+    if (effect.swampSplash) {
+      const progress = 1 - effect.life / .24;
+      ctx.globalAlpha = (1 - progress) * .75;
+      ellipse(ctx, effect.color, effect.x, effect.y + 2, 10 + progress * 43, 3 + progress * 5);
+      for (let drop = -2; drop <= 2; drop++) {
+        ellipse(ctx, '#eef4da', effect.x + drop * (6 + 13 * progress),
+          effect.y - (3 + Math.sin(progress * Math.PI) * (26 - 5 * Math.abs(drop))), 3, 5);
+      }
+      continue;
+    }
     if (effect.feedback) {
       drawStageFeedback(ctx, effect);
       continue;
@@ -679,6 +1086,15 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
       ctx.beginPath();
       ctx.ellipse(effect.x, effect.y, spread, spread * .44, 0, 0, Math.PI * 2);
       ctx.stroke();
+      if (effect.wide) {
+        const left = effect.x + (arenaBounds.left - effect.x) * progress;
+        const right = effect.x + (arenaBounds.right - effect.x) * progress;
+        ctx.globalAlpha = (1 - progress) * .53;
+        ctx.beginPath();
+        ctx.moveTo(left, effect.y + 26);
+        ctx.quadraticCurveTo(effect.x, effect.y - spread * .52, right, effect.y + 26);
+        ctx.stroke();
+      }
       continue;
     }
     ctx.globalAlpha = effect.life / .24;
@@ -699,6 +1115,6 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     }
     if (effect.guard) ellipse(ctx, '#eaf7eb85', effect.x, effect.y, 13, 17);
   }
-  if (showCollisionBoxes) drawCollisionBoxes(ctx, fighters);
+  if (showCollisionBoxes) drawCollisionBoxes(ctx, fighters, effects);
   ctx.restore();
 }

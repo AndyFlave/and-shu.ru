@@ -6,15 +6,16 @@ registerFighter({
   heightCm: 185, weightKg: 120,
   armLengthCm: 78, legLengthCm: 96,
   style: 'Медленнее сближается, зато у него тяжёлые выпады и длинные подсечки.',
-  specialName: 'Уроборос из тины · Зов мокрых детей', reviveHealth: 15,
-  specialPoses: ['serpent-guide', 'serpent-lift', 'serpent-toss'],
-  speed: 232, airSpeed: 383, jump: 676, width: 29, height: 146, spark: '#a1e4d6', throwStyle: 'heave',
+  specialName: 'Уроборос из тины · Зов мокрых детей', maxHealth: 125, reviveHealth: 30,
+  specialPoses: ['serpent-guide', 'serpent-lift', 'serpent-toss', 'spit-up', 'swamp-dive', 'swamp-grab', 'swamp-stomp',
+    'swamp-plant', 'swamp-rebound', 'serpent-pull', 'serpent-backswing', 'serpent-roll', 'soaked', 'swamp-melt', 'swamp-pool'],
+  speed: 244, airSpeed: 394, jump: 1091, width: 37, height: 146, spark: '#a1e4d6', throwStyle: 'heave',
   moves: buildNormals({
     highPunch: { reach: 100, startup: .10, damage: 8 },
     lowPunch: { reach: 99, height: 110 },
     highKick: { reach: 137, damage: 14, startup: .188 },
-    lowKick: { damage: 11, reach: 132, height: 28 },
-    upper: { damage: 19, startup: .178, launch: 450 },
+    lowKick: { damage: 11, reach: 132, height: 28, startup: .087, force: 205 },
+    upper: { damage: 19, startup: .105, launch: 450 },
     crouchPunch: { damage: 9, force: 114, reach: 84, height: 80 },
     knee: { reach: 62, height: 72 },
     crouchKick: { damage: 15, reach: 114, height: 25 },
@@ -22,14 +23,28 @@ registerFighter({
   }),
   abilities: [
     {
-      name: 'Болотный плеск', input: ['down', 'forward', 'lowKick'],
-      description: 'Гонит волну по земле. Защита от неё — прыжок или нижний блок.',
-      move: { pose: 'cast', startup: .31, active: .08, recovery: .32, damage: 15, force: 245, projectile: 440, projectileHeight: 17, level: 'low', visual: 'mire', cooldown: .86 }
+      name: 'Болотный плевок', input: ['down', 'forward', 'lowKick'],
+      description: 'Короткое нажатие последней кнопки даёт ближний плевок на 4,5 HP. Удержание до 0,6 с увеличивает дальность и урон до 11,7 HP, без учёта яда. Плевок попадает по лежащему. Блок спасает от яда.',
+      move: { pose: 'spit-up', startup: .24, active: .08, recovery: .32, damage: 5, force: 149, chip: 1,
+        projectile: 268, projectileHeight: 154, projectileBand: 14, lob: { riseSpeed: 215, gravity: 2360 },
+        charge: { max: .60, damage: 13, projectile: 745, lob: { riseSpeed: 395, gravity: 1850 } },
+        hitsProne: true, level: 'mid', visual: 'swamp-spit', cooldown: 1.15 }
+    },
+    {
+      name: 'Тяжёлый десант', input: ['down', 'forward', 'highKick'],
+      description: 'Работает с места или в прыжке. Шушун взмывает, валит соперника и дважды прыгает по нему, снимая 18,9 HP. Наскок с высоты наносит ещё 4,5 HP при захвате. Стоячий блок или отход останавливают наскок.',
+      move: { pose: 'swamp-dive', swampDive: true, startup: .27, active: .59, recovery: .26, damage: 21, force: 0,
+        reach: 94, height: 24, band: 53, level: 'overhead', groundOnly: true, cooldown: 2.4 }
     },
     {
       name: 'Зов мокрых детей', input: ['down', 'back', 'highPunch'],
-      description: 'Пятеро болотных призраков в дождевиках по очереди бегут к сопернику и атакуют.',
-      move: { pose: 'summon', startup: .42, active: .095, recovery: .32, spawn: 'summon', cooldown: 3.25 }
+      description: 'Пятеро болотных призраков бегут к сопернику. Чистое попадание отталкивает его и прерывает удар или серию. Нижний блок защищает. Призраки добегают и во время «Тяжёлого десанта».',
+      move: { pose: 'summon', startup: .37, active: .095, recovery: .32, spawn: 'summon', cooldown: 3.25 }
+    },
+    {
+      name: 'Детский мокрый якорь', input: ['down', 'back', 'lowKick'],
+      description: 'Двое мокрых детей выбегают из-за спины соперника к месту, где его застал вызов. Убегите или отпрыгните на 120 единиц. Пешком и блоком не спастись. Захват на 2,2 с замедляет ходьбу на 90%, запрещает бег и прыжки и не снимает HP. Удары, способности и блок доступны.',
+      move: { pose: 'summon', startup: .22, active: .09, recovery: .34, spawn: 'wetAnchor', cooldown: 7 }
     },
     {
       name: 'Болотный подхват', input: ['back', 'forward', 'lowPunch'],
@@ -38,8 +53,13 @@ registerFighter({
     },
     {
       name: 'Уроборос из тины', input: ['down', 'down', 'highKick'],
-      description: 'Шушун поднимает и переворачивает мохнатого змея. Приземлившись, тот выпускает из глаз две струи огня. Прыжок уводит от лучей.',
-      move: { pose: 'ouroboros', startup: .45, active: .09, recovery: .45, spawn: 'ouroboros', cooldown: 2.9 }
+      description: 'Срывает Уробороса с груди и катит по полу. Контакт снимает 2,7 HP. Взрыв накрывает по 128 единиц в обе стороны, снимает ещё 8,1 HP, отталкивает и на 0,66 с дезориентирует соперника. Взрыв можно заблокировать или перепрыгнуть.',
+      move: { pose: 'ouroboros', startup: .20, active: .09, recovery: .39, spawn: 'ouroboros', cooldown: 3.2 }
+    },
+    {
+      name: 'Мокрота из тины', input: ['down', 'down', 'lowPunch'],
+      description: 'Шушун растекается в лужу и исчезает. Четверо болотных призраков бегут, прыгают и обходят с тыла. Шушун собирается у последнего всплеска. Чистый контакт снимает 2,7 HP, а последний даёт 0,50 с лёгкой дизориентации для начала серии.',
+      move: { pose: 'wet-ritual', startup: .54, active: .10, recovery: .48, spawn: 'wetBrood', cooldown: 6.8 }
     }
   ],
   combos: [
@@ -52,6 +72,9 @@ registerFighter({
     series('Из-под коряги', 'BBY', 'Два удара по ногам подводят под подбрасывающий замах Уроборосом.', { pose: 'serpent-toss', visual: 'serpent', height: 100, band: 34, reach: 123, launch: 404 }),
     series('Старая разминка', 'AYBX', 'Чередует удары по корпусу и ногам, подбрасывает толчком.', { pose: 'drive', reach: 107, damage: 13, force: 263 }),
     series('Волна на отмели', 'BXAY', 'Четыре удара от низкого старта до подбрасывающего пинка.', { reach: 145, damage: 16, force: 314 }),
+    series('Упал в пельмень', 'YYABX', 'Тяжёлый апперкот валит соперника. Шушун плюёт по дуге, и болотный харчок накрывает соперника уже на земле.',
+      { pose: 'upper', height: 105, band: 38, reach: 121, damage: 16, launch: 450, knockdown: true,
+        force: 272, recovery: .74, swampFollowUp: true }),
     series('Обход болота', 'YYXBX', 'После двух высоких ударов ногой Шушун ведёт серию к апперкоту.', { pose: 'upper', reach: 108, height: 106, band: 36, damage: 17, launch: 445 }),
     series('Мокрый строй', 'XYBAY', 'Шушун завершает серию ударом Уробороса с подбросом.', { pose: 'serpent-toss', visual: 'serpent', reach: 141, height: 98, band: 36, damage: 17, launch: 465 })
   ],

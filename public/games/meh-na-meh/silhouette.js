@@ -1,6 +1,7 @@
 'use strict';
 
 const spriteSilhouettes = new WeakMap();
+const groundProfiles = new WeakMap();
 let silhouetteContext;
 
 function silhouetteFromPixels(pixels, width, height) {
@@ -49,6 +50,59 @@ function spriteRect(view, area) {
   };
 }
 
+function groundProfile(fighter, upright = false) {
+  const { model } = fighter;
+  const sprites = fighterSprites.get(model.id);
+  if (!sprites?.idle.naturalWidth) return null;
+  let pose = !upright && fighter.crouch ? 'guard' : 'idle';
+  if (!upright && fighter.guard) {
+    const guard = fighter.crouch ? 'guard-low' : 'guard-high';
+    const fallback = fighter.crouch ? 'block-crouch' : 'block-stand';
+    if (sprites[guard]?.naturalWidth) pose = guard;
+    else if (sprites[fallback]?.naturalWidth) pose = fallback;
+  }
+  const rageFrame = rageActive(fighter) && sprites['rage-' + pose];
+  const frame = rageFrame?.naturalWidth ? rageFrame : sprites[pose];
+  if (!frame?.naturalWidth) return null;
+  if (groundProfiles.has(frame)) return groundProfiles.get(frame);
+  const silhouette = spriteSilhouette(frame);
+  if (!silhouette) return null;
+  const { width, height } = fighterSpriteSize(model, sprites.idle, frame);
+  const view = { width, height, drawX: -width * spritePoses[pose], drawY: 3 - height };
+  const rows = [];
+  for (const area of silhouette.rows) {
+    const row = spriteRect(view, area);
+    if (rows.at(-1)?.top === row.top) rows.at(-1).right = row.right;
+    else rows.push(row);
+  }
+  const profile = { rows, gaps: new WeakMap() };
+  groundProfiles.set(frame, profile);
+  return profile;
+}
+
+const stanceClearance = 13;
+
+function groundSilhouetteGap(first, second, firstUpright = false) {
+  const a = groundProfile(first, firstUpright);
+  const b = groundProfile(second);
+  if (!a || !b) return 0;
+  if (a.gaps.has(b)) return a.gaps.get(b);
+  let left = 0;
+  let right = 0;
+  let gap = 0;
+  while (left < a.rows.length && right < b.rows.length) {
+    const one = a.rows[left];
+    const two = b.rows[right];
+    if (one.top < two.bottom && two.top < one.bottom) gap = Math.max(gap, one.right + two.right);
+    if (one.bottom <= two.bottom) left++;
+    else right++;
+  }
+  gap += stanceClearance;
+  a.gaps.set(b, gap);
+  b.gaps.set(a, gap);
+  return gap;
+}
+
 function silhouettePoint(body, x, y) {
   return {
     x: body.x + body.face * (x * body.cos - y * body.sin),
@@ -56,13 +110,65 @@ function silhouettePoint(body, x, y) {
   };
 }
 
+function silhouetteRowBounds(body, row) {
+  const rect = spriteRect(body, row);
+  const center = silhouettePoint(body, (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+  const width = (rect.right - rect.left) / 2;
+  const height = (rect.bottom - rect.top) / 2;
+  const dx = Math.abs(body.cos) * width + Math.abs(body.sin) * height;
+  const dy = Math.abs(body.sin) * width + Math.abs(body.cos) * height;
+  return { left: center.x - dx, right: center.x + dx, top: center.y - dy, bottom: center.y + dy };
+}
+
+function keepJumpInFrame(view) {
+  const headroom = 8;
+  const body = { ...view, cos: Math.cos(view.angle), sin: Math.sin(view.angle) };
+  const full = { left: 0, right: 1, top: 0, bottom: 1 };
+  if (silhouetteRowBounds(body, full).top >= headroom) return;
+  const rows = spriteSilhouette(view.frame)?.rows ?? [full];
+  const top = rows.reduce((limit, row) => Math.min(limit, silhouetteRowBounds(body, row).top), Infinity);
+  view.y += Math.max(0, headroom - top);
+}
+
+function lowerProneFrame(view, amount) {
+  view.y += (floor + 2 - frameBottom(view)) * amount;
+}
+
+function frameBottom(view) {
+  const body = { ...view, cos: Math.cos(view.angle), sin: Math.sin(view.angle) };
+  const rows = spriteSilhouette(view.frame)?.rows ?? [{ left:0, right:1, top:0, bottom:1 }];
+  return rows.reduce((limit, row) => Math.max(limit, silhouetteRowBounds(body, row).bottom), -Infinity);
+}
+
+function jumpSilhouetteGap(left, right) {
+  const a = hurtbox(left);
+  const b = hurtbox(right);
+  const clearance = 5;
+  if (a.bottom + clearance <= b.top || a.top >= b.bottom + clearance ||
+      a.right + clearance <= b.left) return 0;
+  const leftRows = a.rows.map(row => silhouetteRowBounds(a, row));
+  const rightRows = b.rows.map(row => silhouetteRowBounds(b, row));
+  let gap = 0;
+  for (const one of leftRows) {
+    for (const two of rightRows) {
+      if (one.top < two.bottom + clearance && two.top < one.bottom + clearance) {
+        gap = Math.max(gap, one.right - left.x + right.x - two.left + clearance);
+      }
+    }
+  }
+  return gap;
+}
+
 function hurtbox(fighter) {
+  if (fighter.wetRitual) {
+    return { left: fighter.x, right: fighter.x, top: fighter.y, bottom: fighter.y, rows: [] };
+  }
   let view = fighterFrame(fighter);
   let mask = view && spriteSilhouette(view.frame);
   if (!mask) {
-    const half = fighter.model.width * (fighter.crouch ? .95 : .79);
+    const half = fighter.model.width * (fighter.crouch ? .95 : .79) * fighterScale;
     const bounds = { left: 0, right: 1, top: 0, bottom: 1 };
-    const top = bodyTop(fighter) - fighter.y;
+    const top = (bodyTop(fighter) - fighter.y) * fighterScale;
     view = { x: fighter.x, y: fighter.y, face: 1, angle: 0,
       width: half * 2, height: -5 - top, drawX: -half, drawY: top };
     mask = { rows: [bounds], bounds };
@@ -80,6 +186,7 @@ function hurtbox(fighter) {
 }
 
 function hurtboxContact(body, attack) {
+  if (!body.rows.length) return null;
   if (attack.right < body.left || attack.left > body.right || attack.bottom < body.top || attack.top > body.bottom) return null;
   const halfWidth = (attack.right - attack.left) / 2;
   const halfHeight = (attack.bottom - attack.top) / 2;

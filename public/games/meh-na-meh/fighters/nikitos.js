@@ -7,10 +7,10 @@ registerFighter({
   armLengthCm: 74, legLengthCm: 91,
   style: 'Быстрее ходит и выше прыгает. Может оттеснить соперника и оставить на земле облако смрада.',
   specialName: 'Адская икота ×37 · Обоссанный смрад',
-  specialPoses: ['hiccup-ready', 'hiccup-gasp', 'hiccup-out', 'hiccup-recoil'],
+  specialPoses: ['hiccup-ready', 'hiccup-gasp', 'hiccup-out', 'hiccup-recoil', 'low-grip-held', 'low-grip-shaken'],
   grabbedPose: 'hiccup-ready',
   poseRotation: { drive: .22 },
-  speed: 294, airSpeed: 412, jump: 708, width: 23, height: 153, spark: '#ecc783', throwStyle: 'shoulder',
+  speed: 294, airSpeed: 412, jump: 1104, width: 23, height: 153, spark: '#ecc783', throwStyle: 'shoulder',
   moves: buildNormals({
     highPunch: { reach: 98 },
     lowPunch: { reach: 79, height: 102 },

@@ -8,11 +8,11 @@ registerFighter({
   style: 'Подвижный боец со средним уроном. Меняет сторону рывком и ловит соперника звуковой волной или подхватом с микрофоном.',
   specialName: 'Мокрые сплетни · Балконный сбой',
   specialPoses: ['blink', 'microphone'],
-  speed: 285, airSpeed: 395, jump: 689, width: 24, height: 153, spark: '#91d9f6', throwStyle: 'spin',
+  speed: 276, airSpeed: 380, jump: 1096, width: 24, height: 153, spark: '#91d9f6', throwStyle: 'spin',
   moves: buildNormals({
     highPunch: { startup: .09, reach: 98, damage: 8 },
     lowPunch: { startup: .076, damage: 7, reach: 77, height: 116 },
-    highKick: { startup: .162, reach: 130, damage: 12 },
+    highKick: { startup: .162, reach: 125, damage: 11 },
     lowKick: { startup: .121, reach: 102, height: 15 },
     upper: { startup: .156, reach: 96, launch: 436 },
     crouchPunch: { startup: .104, damage: 9, reach: 76, height: 74 },
@@ -36,8 +36,8 @@ registerFighter({
     {
       name: 'Сцена Эммафеста', input: ['back', 'forward', 'highPunch'],
       description: 'Саня шагает вперёд и подбрасывает соперника восходящим ударом с микрофоном. Удар можно заблокировать.',
-      move: { pose: 'microphone', startup: .185, active: .09, recovery: .37, reach: 108, height: 98, band: 37,
-        damage: 16, force: 247, launch: 413, travel: 37, visual: 'microphone', cooldown: .95 }
+      move: { pose: 'microphone', startup: .185, active: .09, recovery: .37, reach: 104, height: 98, band: 37,
+        damage: 15, force: 247, launch: 413, travel: 34, visual: 'microphone', cooldown: .95 }
     }
   ],
   combos: [
@@ -47,7 +47,7 @@ registerFighter({
     series('Без объявления', 'YAA', 'После пинка и удара рукой Саня подбрасывает микрофоном.', { pose: 'microphone', height: 96, band: 32, damage: 13, launch: 366 }),
     series('Глюк на лестнице', 'XXY', 'После двух быстрых рук Саня сбивает опорную ногу.', { pose: 'trip', height: 27, band: 21, reach: 135, damage: 13, knockdown: true }),
     series('Артур всё видел', 'BAX', 'Удар по ноге и два удара руками, последний валит с ног.', { pose: 'hook', height: 74, damage: 12 }),
-    series('До потолка', 'YYX', 'Два высоких пинка и восходящий удар микрофоном.', { pose: 'microphone', visual: 'microphone', height: 101, band: 37, reach: 111, launch: 440 }),
+    { ...series('До потолка', 'YYAAX', 'Два высоких пинка, два удара в корпус и восходящий удар микрофоном.', { pose: 'microphone', visual: 'microphone', height: 101, band: 37, reach: 111, launch: 440, damage: 12 }), damageLimit: 30 },
     series('Это всё симуляция', 'AYBY', 'Четыре движения завершаются отдачей сценической акустики.', { pose: 'cast', visual: 'feedback', reach: 137, height: 101, band: 34, damage: 15 }),
     series('Мех и микрофон', 'BXAX', 'Связка начинается по ногам, проходит по корпусу и подбрасывает пинком.', { reach: 136, damage: 15 }),
     series('Второй сезон', 'XYAAY', 'Два удара в корпус подводят к финальной волне и подбросу.', { pose: 'cast', visual: 'feedback', reach: 145, height: 91, band: 33, damage: 16, launch: 430 }),

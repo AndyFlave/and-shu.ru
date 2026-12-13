@@ -4,31 +4,63 @@ const commandWindow = .64;
 const attackBufferWindow = .125;
 const comboBufferWindow = .80;
 const gravity = 1540;
+const jumpGravity = 2150;
 const combatStepRate = 120;
 const knockDecay = 7;
 const pushImpulsePerUnit = -Math.expm1(-knockDecay / combatStepRate) * combatStepRate;
 const hiccupBeat = .19;
 const hiccupRange = 432;
-const mobilityMax = 100;
+const mobilityMax = 200;
 const recoveredStamina = 24;
 const seriesEnergy = [0, 0, 12, 16, 20, 24];
 const seriesLinkWindow = .115;
 const pressureInterval = .72;
 const escapeWindow = .32;
+const escapeReplyLimit = .16;
+const damageScale = .9;
 const maxSeriesDamage = 38;
+const swampFollowUpDamage = 6;
+const proneSpitRange = 265;
+const proneHitBudget = .20;
+const proneHitReaction = .20;
+const swampPoisonTick = { damage: 2, damageOnly: true, nonlethal: true, fixedDamage: true };
 const seriesScale = [1, .83, .70, .61, .52];
 const crouchMoves = { highPunch: 'upper', lowPunch: 'crouchPunch', highKick: 'knee', lowKick: 'crouchKick' };
 const cloudHit = { damage: 4, force: 0, level: 'low', chip: 0, hazard: true };
-const summonHit = { damage: 3, force: 55, level: 'low', chip: 0, hazard: true };
-const serpentHit = { damage: 18, force: 218, level: 'low', chip: 2, visual: 'ouroboros' };
+const summonHit = { damage: 3, force: 145, level: 'low', chip: 0, hazard: true, interruptsSeries: true };
+const serpentRollHit = { damage: 3, force: 0, level: 'low', chip: 0, gentle: true };
+const serpentBlast = { damage: 9, force: 550, level: 'mid', chip: 0, lightDisorientation: .66,
+  disorientsOnBreakout: true, visual: 'ouroboros', followUp: 'ouroboros' };
+const serpentRadius = 128;
+const serpentBlastHeight = 96;
+const serpentBlastLife = .44;
+const serpentScale = 1.035 * 1.04;
+const serpentSpeed = 750;
+const serpentFuse = .23;
+const wetChildHit = { damage: 3, force: 65, level: 'mid', chip: 0, wetChild: true, interruptsSeries: true, lightDisorientation: .23 };
+const wetArrivalStun = .50;
+const wetAnchorEscapeDistance = 120;
+const wetAnchorEntryOffset = 72;
+const wetAnchorArrival = .46;
+const wetAnchorDuration = 2.2;
+const wetAnchorWalkScale = .10;
+const wetChildPaths = [
+  { style: 'run', wait: .08, speed: 327, rise: 0 },
+  { style: 'high', wait: .24, speed: 365, rise: 223 },
+  { style: 'leap', wait: .45, speed: 335, rise: 116 },
+  { style: 'crawl', wait: .64, speed: 414, rise: 0 }
+];
 const hiccupHit = { damage: 6, force: 105, level: 'mid', chip: 1, hitStun: .1, visual: 'hiccup' };
 const anchorHit = { damage: 6, force: 0, level: 'mid', chip: 0, visual: 'anchor' };
 const anchorHypnosis = 1;
+const anchorHeight = 81 * fighterScale;
 const arthurHit = { damage: 16, force: 185, level: 'low', chip: 1, visual: 'arthur', fixedDamage: true };
 const ragingArthurHit = { ...arthurHit, damage: 20 };
 const portalHit = { damage: 14, force: 184, launch: 338, level: 'low', chip: 2, visual: 'portal' };
 const portalWarmup = .30;
 const portalActive = .11;
+const portalRadius = 60;
+const lowGripStyle = { time: .32, lift: 18 };
 const throwStyles = {
   shoulder: { time: .32, turn: 'trip-windup', finish: 'upper', lean: .17, launch: 215, speed: 184, damage: 8,
     arc: [[.35, 38, 24, .12], [.72, -12, 118, 1.65], [1, -72, 80, 2.45]] },
@@ -43,10 +75,67 @@ const throwStyles = {
   spin: { time: .31, turn: 'trip-windup', finish: 'cast', lean: .28, launch: 157, speed: 201, damage: 8,
     arc: [[.32, 35, 14, .38], [.66, -8, 63, 2.61], [1, 77, 68, 5.3]] }
 };
+const swampDiveStyle = { time: 1.26 };
+const swampDiveContacts = [.48, .72];
 let activeThrow = null;
+
+function easeGrapple(progress) {
+  const t = clamp(progress, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function grabbedShoulder(fighter) {
+  return fighter.throwFrame?.grip ?? (fighter.throwFrame?.pose === 'hit-air' ? [.39, .30] : [.38, .32]);
+}
+
+function alignThrowGrip(source, target, weight) {
+  const hand = posePoint(source, gripPoint(source));
+  const view = fighterFrame(target);
+  if (!hand || !view) return;
+  const socket = grabbedShoulder(target);
+  const torso = [socket[0] + .10, socket[1] + .27];
+  const fitAt = angle => {
+    const pose = { ...view, angle };
+    const bottom = frameBottom(pose) + (hand.y - framePoint(pose, ...socket).y) * weight;
+    const adjustment = (framePoint(pose, ...torso).y - framePoint(pose, ...socket).y) * weight;
+    const slide = adjustment > 0 ? clamp((bottom - floor - 2) / adjustment, 0, 1) : 0;
+    const penetration = Math.max(0, bottom - adjustment * slide - floor - 2);
+    return { angle, slide, cost: penetration * 2 + Math.abs(angle - view.angle) + slide * .29 };
+  };
+  let best = fitAt(view.angle);
+  if (best.cost > 0) {
+    for (const tilt of [.12,.24,.36,.48,.60,.72,.84]) {
+      for (const side of [-1,1]) {
+        const fit = fitAt(view.angle + tilt * side);
+        if (fit.cost < best.cost) best = fit;
+      }
+      if (tilt >= best.cost) break;
+    }
+  }
+  target.throwFrame.angle = best.angle;
+  if (best.slide) target.throwFrame.grip = socket.map((coordinate, axis) => coordinate + (torso[axis] - coordinate) * best.slide);
+  const shoulder = posePoint(target, grabbedShoulder(target));
+  const desiredX = target.x + (hand.x - shoulder.x) * weight;
+  target.x = clamp(desiredX, stageBounds.left, stageBounds.right);
+  source.x = clamp(source.x + target.x - desiredX, stageBounds.left, stageBounds.right);
+  target.y += (hand.y - shoulder.y) * weight;
+}
 
 function rageActive(fighter) {
   return Boolean(fighter?.rageMove && fighter.rageUntil > combatTime);
+}
+
+function disorientFromShout(target, face, duration) {
+  if (!target.hp || target.downed || target.breakoutPending || combatTime < target.escapeUntil) return;
+  if (target.strike) battleTelemetry.finishSeries(target.strike, target.index);
+  target.strike = null;
+  clearCombatBuffer(target);
+  target.guard = target.guardStun = false;
+  target.stun = Math.max(target.stun, duration);
+  const reaction = target.reaction;
+  target.reaction = reaction && reaction.kind !== 'guard'
+    ? { ...reaction, disoriented: true, length: Math.max(reaction.length, reaction.age + duration) }
+    : { kind: 'body', from: face, age: 0, length: duration, disoriented: true };
 }
 
 function attackMove(fighter, key) {
@@ -77,7 +166,7 @@ function advanceAnchorBinding(fighter, dt) {
     bind.pull = Math.max(0, bind.pull - dt);
     const progress = 1 - bind.pull / bind.duration;
     const ease = progress * progress * (3 - 2 * progress);
-    const gap = fighter.model.width + bind.source.model.width + 12;
+    const gap = standingBodyGap(fighter, bind.source);
     const goal = clamp(bind.source.x + bind.face * gap, stageBounds.left, stageBounds.right);
     fighter.x = bind.fromX + (goal - bind.fromX) * ease;
     fighter.y = bind.fromY + (floor - bind.fromY) * ease;
@@ -154,7 +243,7 @@ function clearCombatBuffer(fighter) {
 }
 
 function recordCombatInput(fighter, input) {
-  if (activeThrow || fighter.anchorBind) return;
+  if (activeThrow || fighter.anchorBind || fighter.wetRitual) return;
   if (input.backstep) fighter.backstepUntil = combatTime + .17;
   if (input.throw) fighter.throwUntil = combatTime + .19;
   fighter.commands = fighter.commands.filter(command => combatTime - command.time <= commandWindow);
@@ -165,7 +254,9 @@ function recordCombatInput(fighter, input) {
     fighter.commands.push({ key: command.key, time: combatTime });
     if (!attackMove(fighter, key)) continue;
     battleTelemetry.input(fighter, 'presses', 1);
-    const ability = grounded(fighter) && fighter.model.abilities.find(candidate =>
+    const ability = fighter.model.abilities.find(candidate =>
+      (grounded(fighter) ? !candidate.move.airOnly :
+        (candidate.move.airOnly || candidate.move.swampDive) && fighter.jumping && !fighter.airSpent) &&
       combatTime >= (fighter.cooldowns.get(candidate) ?? 0) &&
       candidate.input.every((key, index) => fighter.commands.at(index - candidate.input.length)?.key === key)
     );
@@ -178,31 +269,36 @@ function recordCombatInput(fighter, input) {
       bufferAttack(fighter, { ...command, key: trip ? 'trip' : key });
     }
   }
-  if (input.jump) {
+  if (input.jump && !wetAnklesHeld(fighter)) {
     fighter.jumpUntil = combatTime + .17;
     fighter.jumpDirection = input.direction;
   }
 }
 
 function startStrike(fighter, move, { routes = [], combo, depth = 1, dealt = 0, ability, key = move.pose } = {}) {
+  const raging = rageActive(fighter);
+  if (raging && move.spawn === 'anchor') move = { ...move, startup: .20, recovery: .24 };
   if (depth === 1 && fighter.exhausted) {
     move = { ...move, startup: move.startup * 1.24, recovery: move.recovery * 1.28 };
     routes = [];
   }
-  fighter.escapeUntil = 0;
-  const raging = rageActive(fighter);
+  if (fighter.escapeUntil && fighter.escapeUntil > combatTime) {
+    fighter.escapeUntil = Math.min(fighter.escapeUntil,
+      combatTime + Math.min(escapeReplyLimit, move.startup + 2 / combatStepRate));
+  }
   const ragingArthur = raging && ability?.move.spawn === 'arthur';
   const attackKey = ability ? 'ability:' + ability.input.join('+') + (ragingArthur ? ':rage' : '') :
     depth > 1 ? 'link:' + key + ':' + move.pose : key;
   const label = ability ? ability.name + (ragingArthur ? ' · ярость' : '') :
     (depth > 1 ? 'Звено · ' : '') + (combatAttackLabels[key] ?? key);
   const attempt = battleTelemetry.attempt(fighter, attackKey, label);
-  fighter.strike = { move, elapsed: 0, face: fighter.face, landed: false, connected: false, routes, combo, depth, dealt, ability, attempt, raging };
+  fighter.strike = { move, key, elapsed: 0, face: fighter.face, landed: false, connected: false, routes, combo, depth, dealt, ability, attempt, raging };
   fighter.guard = false;
+  if (move.pose === 'katana-throw') fighter.crouch = false;
   if (ability) fighter.cooldowns.set(ability, combatTime + move.cooldown);
 }
 
-function startBufferedStrike(fighter) {
+function startBufferedStrike(fighter, other) {
   const attack = fighter.buffer.shift();
   if (attack.comboOnly) {
     discardComboBuffer(fighter);
@@ -212,6 +308,25 @@ function startBufferedStrike(fighter) {
   const normal = attackMove(fighter, attack.key);
   if (!normal || (attack.key === 'headbutt' && !grounded(fighter))) {
     discardComboBuffer(fighter);
+    return;
+  }
+  if (attack.ability?.move.swampDive) {
+    if (wetAnklesHeld(fighter)) return;
+    if (!grounded(fighter) && (!fighter.jumping || fighter.airSpent)) return;
+    const motion = swampDiveMotion(fighter);
+    Object.assign(fighter, motion.flight);
+    playSound('jump');
+    startStrike(fighter, { ...attack.ability.move, startup: motion.startup, diveImpact: motion.impact },
+      { ability: attack.ability, key: attack.key });
+    return;
+  }
+  if (attack.ability?.move.airOnly) {
+    if (!fighter.jumping || fighter.airSpent || floor - fighter.y <= 55) return;
+    fighter.airSpent = true;
+    fighter.roll = 0;
+    fighter.vy = Math.max(570, fighter.vy);
+    fighter.airX = fighter.face * 415;
+    startStrike(fighter, attack.ability.move, { ability: attack.ability });
     return;
   }
   if (grounded(fighter)) {
@@ -224,7 +339,14 @@ function startBufferedStrike(fighter) {
         showLines([[fighter.index, rageActive(fighter) ? 'Ярость уже активна' : 'Ярость ещё не накоплена']], .75);
         return;
       }
-      startStrike(fighter, attack.ability.move, { ability: attack.ability });
+      const move = attack.ability.move;
+      const lowSpit = move.charge && other?.downed && Math.abs(other.x - fighter.x) <= proneSpitRange;
+      startStrike(fighter, lowSpit ? { ...move, startup: .10, lowSpit: true } : move,
+        { ability: attack.ability, key: attack.key });
+      if (move.spawn === 'wetAnchor') {
+        fighter.strike.wetAnchorAim = { origin: other.x, side: -other.face, fastOffset: 0, escaped: false };
+      }
+      if (move.spawn === 'portal') fighter.strike.portalX = other.x;
     } else if (attack.down) {
       fighter.crouch = true;
       const key = crouchMoves[attack.key];
@@ -293,11 +415,19 @@ function tryCombo(fighter) {
       else if (depth === 3) move.knockdown = true;
     }
   }
-  const reserve = finish ? 0 : (Math.min(...routes.map(route => route.input.length)) - depth + 1) * 3;
-  move.seriesDamageLimit = Math.max(0, maxSeriesDamage - strike.dealt - reserve);
+  if (grounded(target)) {
+    const drift = target.knock * -Math.expm1(-knockDecay * move.startup) / knockDecay;
+    const targetX = clamp(target.x + drift, stageBounds.left, stageBounds.right);
+    const gap = standingBodyGap(fighter, target);
+    move.travel = Math.max(move.travel, (targetX - fighter.x) * strike.face - gap);
+  }
+  const reserve = finish ? (finish.finish.swampFollowUp ? swampFollowUpDamage : 0) : Math.min(...routes.map(route =>
+    (route.input.length - depth + 1) * 3 + (route.finish.swampFollowUp ? swampFollowUpDamage : 0)));
+  const damageLimit = finish?.damageLimit ?? Math.max(...routes.map(route => route.damageLimit ?? maxSeriesDamage));
+  move.seriesDamageLimit = Math.max(0, roundHealth(damageLimit - reserve - strike.dealt / damageScale));
   move.damage = clamp(Math.round(move.damage * seriesScale[depth - 1]), 0, move.seriesDamageLimit);
   spendStamina(fighter, cost, 'combo');
-  target.stun = Math.max(target.stun, move.startup + .061);
+  target.stun = Math.max(target.stun, move.startup + move.active);
   fighter.buffer.shift();
   startStrike(fighter, move, { routes: finish ? [] : routes, combo: routes[0], depth, dealt: strike.dealt, key: attack.key });
   battleTelemetry.link(fighter, strike, fighter.strike, finish, cost);
@@ -321,21 +451,49 @@ function launchJump(fighter) {
   playSound('jump');
 }
 
+function gravityFor(fighter) {
+  return fighter.jumping ? jumpGravity : gravity;
+}
+
+function swampDiveMotion(fighter) {
+  const fromGround = grounded(fighter);
+  const height = floor - fighter.y;
+  const high = height >= 160;
+  const vaultSpeed = Math.sqrt(2 * jumpGravity * Math.max(12, 140 - height));
+  return {
+    startup: fromGround ? .27 : high ? .115 : .14,
+    impact: high ? 5 : 0,
+    flight: {
+      vy: high ? 190 : -vaultSpeed,
+      airX: fighter.face * (fromGround ? 270 : high ? 350 : 310),
+      roll: 0, airTime: 0, crouch: false, airSpent: true, jumping: true
+    }
+  };
+}
+
+function setProne(fighter, duration) {
+  fighter.downed = duration;
+  fighter.proneExtensionLeft = proneHitBudget;
+  fighter.proneHitAt = undefined;
+}
+
 function integrateAir(fighter, dt) {
   if (grounded(fighter)) return;
   fighter.airTime += dt;
   fighter.crouch = false;
   fighter.x += fighter.airX * dt;
-  fighter.y += fighter.vy * dt + gravity * dt * dt * .5;
-  fighter.vy += gravity * dt;
+  const acceleration = gravityFor(fighter);
+  fighter.y += fighter.vy * dt + acceleration * dt * dt * .5;
+  fighter.vy += acceleration * dt;
   if (fighter.y < floor) return;
   fighter.y = floor;
   fighter.vy = 0;
+  fighter.airRelaunches = 0;
   const landingSpeed = fighter.airX;
   fighter.airX = 0;
   fighter.roll = 0;
   if (fighter.reaction?.kind === 'trip') {
-    fighter.downed = .24;
+    setProne(fighter, .24);
     openRecoveryWindow(fighter);
     effects.push({ x: fighter.x, y: floor - 2, life: .24, color: '#b8c5a6', dust: true, face: fighter.face });
     playSound('fall');
@@ -349,7 +507,22 @@ function integrateAir(fighter, dt) {
   playSound('land');
 }
 
+function wetAnklesHeld(fighter) {
+  return Boolean(fighter.wetAnkleUntil && fighter.wetAnkleUntil > combatTime);
+}
+
+function trackWetAnchorEscape(aim, from, to) {
+  if (!aim || aim.escaped) return;
+  const end = clamp(to, stageBounds.left, stageBounds.right);
+  aim.fastOffset += end - clamp(from, stageBounds.left, stageBounds.right);
+  const offset = end - aim.origin;
+  aim.escaped = Math.abs(offset) >= wetAnchorEscapeDistance &&
+    Math.sign(offset) * aim.fastOffset >= wetAnchorEscapeDistance;
+}
+
 function moveFighter(fighter, other, input, dt) {
+  if (fighter.wetRitual) return;
+  fighter.attackHeld = input.attackHeld;
   fighter.flash = Math.max(0, fighter.flash - dt);
   fighter.stun = Math.max(0, fighter.stun - dt);
   fighter.downed = Math.max(0, fighter.downed - dt);
@@ -358,11 +531,14 @@ function moveFighter(fighter, other, input, dt) {
     if (fighter.reaction.age > fighter.reaction.length && !fighter.downed && grounded(fighter)) fighter.reaction = null;
   }
   fighter.walking = false;
+  fighter.movementPose = 1;
   fighter.guard = false;
   fighter.lastX = fighter.x;
   fighter.landing = Math.max(0, fighter.landing - dt);
   if (!fighter.stun) fighter.guardStun = false;
   fighter.running = false;
+  const wetAnchored = wetAnklesHeld(fighter);
+  const wetAnchorAim = fighter.wetAnchorMark ?? other.strike?.wetAnchorAim;
   if (advanceAnchorBinding(fighter, dt)) return;
   if (fighter.exhausted && fighter.stamina >= recoveredStamina) fighter.exhausted = false;
   if (fighter.breakoutPending && !fighter.anchorBind && !fighter.stun && !fighter.downed && !fighter.landing && grounded(fighter)) {
@@ -374,7 +550,9 @@ function moveFighter(fighter, other, input, dt) {
     fighter.crouch = false;
   } else if (fighter.backstep > 0) {
     fighter.backstep = Math.max(0, fighter.backstep - dt);
-    fighter.x -= fighter.face * 415 * dt;
+    const from = fighter.x;
+    fighter.x -= fighter.face * 415 * dt * (wetAnchored ? wetAnchorWalkScale : 1);
+    if (!wetAnchored) trackWetAnchorEscape(wetAnchorAim, from, fighter.x);
   } else if (fighter.takeoff > 0) {
     fighter.jumpDirection ||= input.direction;
     fighter.takeoff = Math.max(0, fighter.takeoff - dt);
@@ -391,19 +569,21 @@ function moveFighter(fighter, other, input, dt) {
     } else if (!fighter.guard && !fighter.stun && grounded(fighter) && fighter.throwUntil > combatTime && !fighter.crouch) {
       fighter.throwUntil = 0;
       startStrike(fighter, throwMove, { key: 'throw' });
-    } else if (!fighter.guard && !fighter.stun && fighter.jumpUntil > combatTime && grounded(fighter) && !fighter.crouch) {
+    } else if (!wetAnchored && !fighter.guard && !fighter.stun && fighter.jumpUntil > combatTime && grounded(fighter) && !fighter.crouch) {
       startJump(fighter, input.direction || fighter.jumpDirection);
     }
-    if (!fighter.guard && !fighter.stun && !fighter.takeoff && !fighter.backstep && !fighter.strike && fighter.buffer.length) startBufferedStrike(fighter);
+    if (!fighter.guard && !fighter.stun && !fighter.takeoff && !fighter.backstep && !fighter.strike && fighter.buffer.length) startBufferedStrike(fighter, other);
     if (!fighter.guard && !fighter.stun && grounded(fighter) && input.direction && !fighter.crouch && !fighter.strike && !fighter.takeoff && !fighter.backstep) {
-      fighter.running = input.run && input.direction === fighter.face && !fighter.exhausted && fighter.stamina > 0;
+      fighter.running = !wetAnchored && input.run && input.direction === fighter.face && !fighter.exhausted && fighter.stamina > 0;
       if (fighter.running) {
         spendStamina(fighter, dt * 86, 'run');
       }
       const speed = fighter.model.speed * (rageActive(fighter) ? fighter.rageMove.speedMultiplier : 1);
-      fighter.x += speed * input.direction * dt * (fighter.running ? 1.77 : 1);
+      const from = fighter.x;
+      fighter.x += speed * input.direction * dt * (fighter.running ? 1.77 : wetAnchored ? wetAnchorWalkScale : 1);
+      if (fighter.running) trackWetAnchorEscape(wetAnchorAim, from, fighter.x);
       fighter.walking = true;
-      fighter.stride += dt * (fighter.running ? 23 : 13) * input.direction * fighter.face;
+      fighter.stride += dt * (fighter.running ? 23 : wetAnchored ? 3 : 13) * input.direction * fighter.face;
     }
   } else if (!fighter.stun) {
     tryCombo(fighter);
@@ -412,15 +592,19 @@ function moveFighter(fighter, other, input, dt) {
     fighter.stamina = Math.min(mobilityMax, fighter.stamina + dt * 38);
   }
   const strike = fighter.strike;
-  if (strike?.move.travel && strike.elapsed < strike.move.startup + strike.move.active) {
-    const duration = strike.move.startup + strike.move.active;
+  if (strike?.move.travel && strike.elapsed < strikeTravelTime(strike)) {
+    const duration = strikeTravelTime(strike);
     const ease = progress => progress * progress * (3 - 2 * progress);
     const from = strike.elapsed / duration;
     const to = Math.min(1, (strike.elapsed + dt) / duration);
     fighter.x += strike.face * strike.move.travel * (ease(to) - ease(from));
   }
+  const from = fighter.x;
+  const jumping = fighter.jumping;
   integrateAir(fighter, dt);
+  if (jumping) trackWetAnchorEscape(wetAnchorAim, from, fighter.x);
   fighter.x = clamp(fighter.x + fighter.knock * dt, stageBounds.left, stageBounds.right);
+  if (fighter.walking && fighter.x === fighter.lastX) fighter.movementPose = 0;
   fighter.knock *= Math.exp(-knockDecay * dt);
 }
 
@@ -429,9 +613,30 @@ function bodyTop(fighter) {
   return fighter.y - fighter.model.height * fraction;
 }
 
+function baseBodyGap(first, second) {
+  return (first.model.width + second.model.width + 12) * fighterScale;
+}
+
+function standingBodyGap(first, second) {
+  return Math.max(baseBodyGap(first, second), groundSilhouetteGap(first, second));
+}
+
+function bodyGap(first, second) {
+  return grounded(first) && grounded(second) && !first.downed && !second.downed
+    ? standingBodyGap(first, second) : baseBodyGap(first, second);
+}
+
+function throwRange(first, second) {
+  return bodyGap(first, second) + 17 * fighterScale;
+}
+
 function strikePhase(strike) {
   if (strike.elapsed < strike.move.startup) return 'startup';
   return strike.elapsed < strike.move.startup + strike.move.active ? 'active' : 'recovery';
+}
+
+function strikeTravelTime(strike) {
+  return strike.move.startup + (strike.comboTarget ? 0 : strike.move.active);
 }
 
 function isContactMove(move) {
@@ -440,31 +645,69 @@ function isContactMove(move) {
 
 function meleeHitbox(fighter, strike) {
   const { move, face } = strike;
-  const reach = contactReach(fighter.model, move);
+  const scale = move.cat ? 1 : fighterScale;
+  const reach = contactReach(fighter.model, move) * scale * (move.uppercut ? .90 : 1);
   if (!Number.isFinite(reach)) return null;
-  const near = fighter.x + face * 12;
-  const far = fighter.x + face * reach;
-  const y = fighter.y - move.height;
-  return { left: Math.min(near, far), right: Math.max(near, far), top: y - move.band, bottom: y + move.band };
+  const near = fighter.x + face * 12 * scale;
+  const far = fighter.x + face * (reach + (strike.closeReach ?? 0));
+  const airView = fighter.jumping ? fighterFrame(fighter) : null;
+  const y = (airView?.y ?? fighter.y) - move.height * scale;
+  const band = move.band * scale * (move.uppercut ? .85 : 1);
+  return { left: Math.min(near, far), right: Math.max(near, far), top: y - band, bottom: y + band };
+}
+
+function closeMeleeReach(fighter, other, strike) {
+  if (!grounded(fighter) || (!grounded(other) && strike.comboTarget !== other)) return 0;
+  const gap = fighter.crouch
+    ? Math.max(standingBodyGap(fighter, other), groundSilhouetteGap(fighter, other, true))
+    : standingBodyGap(fighter, other);
+  const distance = (other.x - fighter.x) * strike.face;
+  const closeWindow = strike.comboTarget === other ? 38 : (strike.move.uppercut ? 12 : 17) * fighterScale;
+  if (distance <= 0 || distance > gap + closeWindow) return 0;
+  const extra = gap - baseBodyGap(fighter, other);
+  if (!extra) return 0;
+  if (strike.move.uppercut) return (extra + 5) * clamp(1 - (distance - gap - 2) * .055, .35, 1);
+  return extra + (strike.move.throw || strike.move.pose === 'crouch-knee' ? 12 : 5);
 }
 
 function meleeMissReason(fighter, other, strike, attack, target) {
   const { move, face } = strike;
+  if (move.airOnly && grounded(fighter)) return 'Боец приземлился';
+  if (move.swampDive && (!fighter.jumping || fighter.vy <= 0)) return 'Наскок ещё не пошёл вниз';
   if (other.downed) return 'Соперник упал';
   if ((move.groundOnly || move.throw) && !grounded(other)) return 'Соперник в воздухе';
   if (move.throw && other.backstep > 0) return 'Соперник отскочил';
   if ((other.x - fighter.x) * face <= 0) return 'Соперник за спиной';
-  if (move.pose === 'throw-grab' && Math.abs(other.x - fighter.x) > fighter.model.width + other.model.width + 29) return 'Слишком далеко';
+  if (move.pose === 'throw-grab' && Math.abs(other.x - fighter.x) > throwRange(fighter, other)) return 'Слишком далеко';
   if (attack.right < target.left || attack.left > target.right) return 'Слишком далеко';
   if (move.level === 'high' && other.crouch) return 'Соперник пригнулся';
   if (attack.bottom < target.top || attack.top > target.bottom) return 'Удар прошёл по другой высоте';
   return '';
 }
 
+function meleeContact(fighter, other, strike, target = hurtbox(other)) {
+  const test = () => {
+    const attack = meleeHitbox(fighter, strike);
+    if (!attack) return null;
+    strike.contactResult = meleeMissReason(fighter, other, strike, attack, target);
+    return !strike.contactResult && (hurtboxContact(target, attack) ?? false);
+  };
+  strike.closeReach = 0;
+  const contact = test();
+  if (contact || contact === null) return contact;
+  strike.closeReach = closeMeleeReach(fighter, other, strike);
+  return strike.closeReach ? test() : contact;
+}
+
 function startGrapple(hit) {
-  const { source, target, strike, face } = hit;
-  const style = throwStyles[source.model.throwStyle];
+  const { source, target, strike, face, move } = hit;
+  const baseStyle = throwStyles[source.model.throwStyle];
+  const lowGrip = move.pose === 'grabLow';
+  const style = lowGrip ? lowGripStyle : move.pose === 'scruff'
+    ? { ...baseStyle, grab: 'scruff', time: .42, damage: move.damage, launch: move.launch, speed: move.force * .68 }
+    : baseStyle;
   strike.contactResult = 'Захват';
+  if (target.strike) battleTelemetry.finishSeries(target.strike, target.index);
   target.strike = null;
   target.reaction = null;
   if (target.anchorBind) target.anchorBind.pull = 0;
@@ -475,13 +718,34 @@ function startGrapple(hit) {
     fighter.walking = false;
     fighter.knock = 0;
   }
-  activeThrow = { hit, style, elapsed: 0, arc: [[0, (target.x - source.x) * face, 0, 0], ...style.arc] };
+  activeThrow = { hit, style, elapsed: 0, sourceX: source.x, lowGrip,
+    arc: lowGrip ? null : [[0, (target.x - source.x) * face, 0, 0], ...style.arc] };
   advanceGrapple(0);
   playSound('lock');
 }
 
 function advanceGrapple(dt) {
   const grab = activeThrow;
+  for (const fighter of [grab.hit.source, grab.hit.target]) {
+    if (fighter.flash) fighter.flash = Math.max(0, fighter.flash - dt);
+  }
+  if (grab.lowGrip) {
+    advanceLowGrip(grab, dt);
+    return;
+  }
+  if (grab.swampDive) {
+    const elapsed = Math.min(dt, grab.style.time - grab.elapsed);
+    advanceSwampDive(grab, dt);
+    const { source, target } = grab.hit;
+    const hits = [];
+    hazards = hazards.filter(hazard => {
+      if (hazard.type !== 'summon' || hazard.owner !== source.index) return true;
+      hazard.life -= elapsed;
+      return hazard.life > 0 && moveSummon(hazard, target, elapsed, hits, true);
+    });
+    hits.forEach(applyHit);
+    return;
+  }
   const { hit, style, arc } = grab;
   const { source, target, strike, face } = hit;
   grab.elapsed += dt;
@@ -490,17 +754,23 @@ function advanceGrapple(dt) {
   const [startTime, startX, startLift, startAngle] = arc[segment - 1];
   const [endTime, endX, endLift, endAngle] = arc[segment];
   const stretch = (progress - startTime) / (endTime - startTime);
-  const ease = stretch * stretch * (3 - 2 * stretch);
+  const ease = easeGrapple(stretch);
+  source.x = clamp(grab.sourceX + 15 * face * easeGrapple(progress / .24), stageBounds.left, stageBounds.right);
   target.x = clamp(source.x + face * (startX + (endX - startX) * ease), stageBounds.left, stageBounds.right);
   target.y = floor - startLift - (endLift - startLift) * ease;
   target.throwFrame = {
-    pose: progress < .24 ? 'hit-back' : 'hit-air', face: -face, held: true,
+    pose: progress < .30 ? 'hit-back' : 'hit-air', face: -face, held: true,
     angle: startAngle + (endAngle - startAngle) * ease
   };
   source.throwFrame = {
-    pose: progress < .28 ? 'throw-grab' : progress < .74 ? style.turn : style.finish, face,
+    pose: progress < .51 ? style.grab ?? 'throw-grab' : progress < .79 ? style.turn : style.finish, face,
     angle: Math.sin(Math.PI * progress) * style.lean
   };
+  const grip = easeGrapple(progress / .22) * (1 - easeGrapple((progress - .64) / .31));
+  if (grip > 0) alignThrowGrip(source, target, grip);
+  const victimFrame = fighterFrame(target);
+  if (victimFrame) target.y -= Math.max(0, frameBottom(victimFrame) - floor - 3);
+  grab.showHands = grip > .56;
   if (progress < 1) return;
 
   const releasePose = target.throwFrame;
@@ -516,15 +786,186 @@ function advanceGrapple(dt) {
   });
   if (target.reaction) {
     target.reaction.releasePose = releasePose;
-    target.reaction.spin = (endAngle - startAngle) * 2;
+    target.reaction.spin = clamp((endAngle - startAngle) * 1.4, -2.35, 2.35);
   }
+}
+
+function advanceLowGrip(grab, dt) {
+  const { hit, style } = grab;
+  const { source, target, strike, face } = hit;
+  grab.elapsed = Math.min(style.time, grab.elapsed + dt);
+  if (grab.elapsed === style.time) {
+    activeThrow = null;
+    source.throwFrame = target.throwFrame = null;
+    strike.elapsed = strike.move.startup + strike.move.active;
+    applyHit({ ...hit, released: true, move: { ...hit.move, followUp: 'lowGrip', disorientsOnBreakout: true } });
+    if (target.hp && target.reaction?.strongDisorientation) {
+      showLines([[target.index, 'Сильная дизориентация']], hit.move.strongDisorientation);
+    }
+    return;
+  }
+
+  const pose = lowGripPose(face);
+  const lift = easeGrapple(grab.elapsed / .105) * (1 - easeGrapple((grab.elapsed - .21) / .11));
+  source.throwFrame = { pose, face, angle: -.135 * lift };
+  target.throwFrame = { pose: 'low-grip-held', face: -face, angle: .032 * lift, held: true, offsetY: -style.lift * lift };
+  const planted = fighterFrame(source);
+  if (planted) source.throwFrame.offsetY = floor + 3 - frameBottom(planted);
+  const hand = posePoint(source, lowGripHands[pose]);
+  const hip = posePoint(target, lowGripSocket);
+  if (!hand || !hip) return;
+  source.throwFrame.offsetX = (hip.x - hand.x) * .45;
+  target.throwFrame.offsetX = (hand.x - hip.x) * .55;
+  const vertical = hip.y - hand.y;
+  const settleHand = clamp(vertical, -7, 3);
+  source.throwFrame.offsetY += settleHand;
+  target.throwFrame.offsetY = Math.min(0, target.throwFrame.offsetY + clamp(settleHand - vertical, -6, 6));
+}
+
+function clampProneX(target, x) {
+  const room = proneHalfWidth(target.model) + 10;
+  return clamp(x, Math.max(stageBounds.left, arenaBounds.left + room),
+    Math.min(stageBounds.right, arenaBounds.right - room));
+}
+
+function resizeGrapple(shift) {
+  if (!activeThrow) return;
+  const moveX = x => clamp(x + shift, stageBounds.left, stageBounds.right);
+  const grab = activeThrow;
+  grab.sourceX = moveX(grab.sourceX);
+  if (!grab.swampDive) return;
+  grab.targetX = moveX(grab.targetX);
+  grab.restX = clampProneX(grab.hit.target, grab.restX + shift);
+  if (grab.lastGripX !== undefined) grab.lastGripX = moveX(grab.lastGripX);
+}
+
+function startSwampDive(hit) {
+  const { source, target, strike } = hit;
+  strike.contactResult = 'Захват в прыжке';
+  if (target.strike) battleTelemetry.finishSeries(target.strike, target.index);
+  target.strike = null;
+  target.reaction = null;
+  if (target.anchorBind) target.anchorBind.pull = 0;
+  for (const fighter of [source, target]) {
+    clearCombatBuffer(fighter);
+    fighter.guard = fighter.crouch = fighter.walking = fighter.jumping = false;
+    fighter.vy = fighter.airX = fighter.knock = fighter.roll = 0;
+  }
+  const restX = clampProneX(target, target.x + hit.face * 16);
+  activeThrow = { hit, style: swampDiveStyle, elapsed: 0, swampDive: true,
+    sourceX: source.x, sourceY: source.y, targetX: target.x, restX };
+  advanceSwampDive(activeThrow, 0);
+  playSound('lock');
+  if (hit.move.diveImpact) {
+    applyHit({ ...hit, released: true, move: { ...hit.move, damage: hit.move.diveImpact, damageOnly: true } });
+    playSound('swampStomp');
+  }
+}
+
+function grapplePosePoint(fighter, fromPose, toPose, blend, pointForPose) {
+  const point = pose => {
+    const posed = { ...fighter, throwFrame: { ...fighter.throwFrame, pose } };
+    return posePoint(posed, pointForPose(posed));
+  };
+  if (!blend) return point(fromPose);
+  if (blend === 1) return point(toPose);
+  const from = point(fromPose);
+  const to = point(toPose);
+  return from && to ? { x: from.x + (to.x - from.x) * blend, y: from.y + (to.y - from.y) * blend } : from ?? to;
+}
+
+function advanceSwampDive(grab, dt) {
+  const { hit, style } = grab;
+  const { source, target, face, strike } = hit;
+  grab.elapsed = Math.min(style.time, grab.elapsed + dt);
+  const progress = grab.elapsed / style.time;
+  const fallEnd = .31;
+  const exitStart = .81;
+  const pull = easeGrapple(progress / fallEnd);
+  const retreat = clamp((progress - exitStart) / (1 - exitStart), 0, 1);
+  target.x = grab.targetX + (grab.restX - grab.targetX) * pull;
+  const contactX = clamp(target.x - face * 51, stageBounds.left, stageBounds.right);
+  const clearDistance = standingBodyGap(source, target) + 32;
+  const exitX = clamp(target.x - face * clearDistance, stageBounds.left, stageBounds.right);
+  if (progress < fallEnd) {
+    target.throwFrame = { pose: progress < .12 ? 'hit-back' : 'hit-air', face: -face, held: true,
+      angle: -.94 * pull, prone: easeGrapple((progress - .11) / .20) };
+    source.throwFrame = { pose: progress < .10 ? 'swamp-dive' : 'swamp-grab', face, angle: .14 * (1 - pull) };
+    source.x = grab.sourceX + (contactX - grab.sourceX) * pull;
+    source.y = grab.sourceY + (floor - grab.sourceY) * pull;
+    const hand = grapplePosePoint(source, 'swamp-dive', 'swamp-grab', easeGrapple((progress - .053) / .102), gripPoint);
+    const shoulder = grapplePosePoint(target, 'hit-back', 'hit-air', easeGrapple((progress - .08) / .08), grabbedShoulder);
+    if (hand && shoulder) {
+      const grip = easeGrapple(progress / .13) * (1 - easeGrapple((progress - .21) / .10));
+      source.x = clamp(source.x + (shoulder.x - hand.x) * grip, stageBounds.left, stageBounds.right);
+      source.y += (shoulder.y - hand.y) * grip;
+    }
+    grab.lastGripX = source.x;
+    grab.lastGripY = source.y;
+  } else {
+    const [first, second] = swampDiveContacts;
+    const hopFrom = progress < first ? fallEnd : .55;
+    const hopTo = progress < first ? first : second;
+    const hopPhase = clamp((progress - hopFrom) / (hopTo - hopFrom), 0, 1);
+    const hop = Math.sin(Math.PI * hopPhase) * (progress < first ? 51 : 63);
+    const impact = progress >= second ? second : progress >= first ? first : null;
+    const sinceContact = impact === null ? Infinity : progress - impact;
+    const victimPose = sinceContact < .075 ? 'prone-compress' : sinceContact < .17 ? 'prone-twist' : 'prone-rest';
+    target.throwFrame = { pose: victimPose, face, held: true, angle: 0, prone: 1 };
+    source.throwFrame = { pose: retreat ? 'swamp-rebound' : hop > 12 ? 'swamp-stomp' : 'swamp-plant', face, angle: 0 };
+    const chest = proneSupport(target, .57, 'prone-rest');
+    source.x = contactX + (exitX - contactX) * retreat;
+    source.y = floor;
+    const foot = () => [.47, .985];
+    const sole = retreat
+      ? grapplePosePoint(source, 'swamp-plant', 'swamp-rebound', easeGrapple(retreat / .45), foot)
+      : grapplePosePoint(source, 'swamp-plant', 'swamp-stomp', easeGrapple((hop - 3) / 30), foot);
+    if (chest && sole) {
+      const recoil = Math.sin(Math.PI * retreat) * 33;
+      const landingX = chest.x + (exitX - chest.x) * retreat;
+      const landingY = chest.y + (floor - chest.y) * retreat - hop - recoil;
+      const blend = easeGrapple((progress - fallEnd) / .12);
+      const plantedX = source.x + landingX - sole.x;
+      const plantedY = source.y + landingY - sole.y;
+      source.x = clamp((grab.lastGripX ?? plantedX) * (1 - blend) + plantedX * blend, stageBounds.left, stageBounds.right);
+      source.y = (grab.lastGripY ?? plantedY) * (1 - blend) + plantedY * blend;
+    }
+  }
+  while (progress >= swampDiveContacts[grab.impacts ?? 0]) {
+    grab.impacts = (grab.impacts ?? 0) + 1;
+    const half = Math.floor(hit.move.damage / 2);
+    applyHit({ ...hit, x: target.x, y: floor - 18, released: true,
+      move: { ...hit.move, damage: grab.impacts === 1 ? half : hit.move.damage - half, damageOnly: true } });
+    effects.push({ x: target.x, y: floor - 3, color: '#b7b2a1', life: .24, dust: true });
+    playSound('swampStomp');
+  }
+  if (progress < 1) return;
+  activeThrow = null;
+  source.x = exitX;
+  source.y = target.y = floor;
+  source.throwFrame = target.throwFrame = null;
+  source.strike = null;
+  source.landing = .12;
+  setProne(target, .43);
+  target.reaction = { kind: 'body', from: face, age: .14, length: .57, prone: true };
+  openRecoveryWindow(target);
+  strike.landed = true;
 }
 
 function separateFighters() {
   const [first, second] = fighters;
-  if (first.y - 6 < bodyTop(second) + 22 || second.y - 6 < bodyTop(first) + 22) return;
+  if (first.wetRitual || second.wetRitual) return;
   const [left, right] = first.lastX <= second.lastX ? [first, second] : [second, first];
-  const gap = left.model.width + right.model.width + 12;
+  const crossing = (first.jumping && !first.strike && grounded(second) && !second.downed) ||
+    (second.jumping && !second.strike && grounded(first) && !first.downed);
+  if (!crossing && (first.y - 6 < bodyTop(second) + 22 || second.y - 6 < bodyTop(first) + 22)) return;
+  const gap = crossing ? jumpSilhouetteGap(left, right) : bodyGap(left, right);
+  if (!gap) return;
+  if (grounded(left) && grounded(right)) {
+    const clearance = Math.max(0, right.x - left.x - gap);
+    if (left.walking && left.x > left.lastX) left.movementPose = Math.min(1, clearance / 52);
+    if (right.walking && right.x < right.lastX) right.movementPose = Math.min(1, clearance / 52);
+  }
   if (right.x - left.x >= gap) return;
   left.x = clamp((left.x + right.x - gap) / 2, stageBounds.left, stageBounds.right - gap);
   right.x = left.x + gap;
@@ -534,7 +975,7 @@ function blinkFighter(fighter, strike) {
   const { face, move } = strike;
   const other = fighters[1 - fighter.index];
   const distance = (other.x - fighter.x) * face;
-  const gap = fighter.model.width + other.model.width + 12;
+  const gap = bodyGap(fighter, other);
   const room = face > 0 ? stageBounds.right - fighter.x : fighter.x - stageBounds.left;
   let travel = Math.min(move.distance, room);
   if (distance >= 0 && travel > distance - gap && travel < distance + gap) {
@@ -550,44 +991,87 @@ function blinkFighter(fighter, strike) {
   playSound('blink');
 }
 
+function returnFromWetRitual(fighter, other) {
+  const ritual = fighter.wetRitual;
+  if (!ritual) return;
+  const x = clamp(ritual.lastX ?? fighter.x, stageBounds.left, stageBounds.right);
+  const gap = standingBodyGap(fighter, other);
+  const side = Math.sign(x - other.x) || -fighter.face;
+  const near = other.x + side * gap;
+  const far = other.x - side * gap;
+  const clear = near >= stageBounds.left && near <= stageBounds.right ? near : clamp(far, stageBounds.left, stageBounds.right);
+  fighter.x = fighter.lastX = Math.abs(x - other.x) >= gap ? x : clear;
+  fighter.face = other.x >= fighter.x ? 1 : -1;
+  fighter.wetRitual = null;
+  fighter.wetReturnAt = combatTime;
+  if (Math.abs(x - fighter.x) > 3) {
+    effects.push({ x, arrival: fighter.x, y: floor - 3, life: .24, wetTrail: true });
+  }
+  effects.push({ x: fighter.x, y: floor, life: .72, wetPool: true });
+  playSound('mire');
+}
+
 function abilityEffect(fighter, strike, other) {
   const { move, face, ability, attempt } = strike;
   const owner = fighter.index;
   const x = fighter.x + face * 48;
   const color = fighter.model.spark;
   let hit;
-  if (move.projectile) {
-    const end = x + face * (move.projectileRange ?? canvas.width);
-    projectiles.push({ owner, x, end, y: fighter.y - move.projectileHeight, face, move, color, launched: false, attempt });
+  if (move.lowSpit && move.damage <= 6 && other.downed && grounded(other) && Math.abs(other.x - fighter.x) <= proneSpitRange) {
+    const mouth = posePoint(fighter, [.658, .124]);
+    const start = mouth?.x ?? x;
+    const y = mouth?.y ?? fighter.y - move.projectileHeight * fighterScale;
+    const end = clamp(other.x, arenaBounds.left, arenaBounds.right);
+    const time = .105;
+    const riseSpeed = -320;
+    const lob = { riseSpeed, gravity: 2 * (floor - 17 - y + riseSpeed * time) / time ** 2 };
+    projectiles.push({ owner, x: start, start, end, releaseY: y, y, face: Math.sign(end - start) || face,
+      move: { ...move, projectile: Math.abs(end - start) / time, lob }, color, attempt, elapsed: 0, landingTime: time });
+  } else if (move.projectile) {
+    const useEdge = move.projectileToEdge || move.lob;
+    const release = move.pose === 'katana-throw' ? katanaReleasePoint(fighter) :
+      move.visual === 'swamp-spit' ? posePoint(fighter, [.658, .124]) : null;
+    const origin = release?.x ?? x;
+    const start = useEdge ? clamp(origin, arenaBounds.left, arenaBounds.right) : origin;
+    const end = useEdge ? (face > 0 ? arenaBounds.right : arenaBounds.left) : x + face * (move.projectileRange ?? canvas.width);
+    const y = release?.y ?? fighter.y - move.projectileHeight * fighterScale;
+    projectiles.push({ owner, x: start, start, end, releaseY: y, y, face, move, color, launched: false, attempt, elapsed: 0 });
   } else if (move.spawn === 'cloud') {
     playSound('mire');
     hazards.push({ type: 'cloud', owner, x, y: floor, life: 2.48, age: 0, wait: .27, radius: 31, face, color: '#b9cb59', attempt });
   } else if (move.spawn === 'ouroboros') {
     playSound('serpent');
-    const target = fighters[1 - owner];
-    const release = fighter.x + face * 16;
-    const distance = clamp((target.x - release) * face - 101, 0, 360);
-    hazards.push({ type: 'ouroboros', owner, x: release, y: floor, face, life: 1.65, age: 0, phaseTime: 0,
-      goal: clamp(release + face * distance, stageBounds.left, stageBounds.right),
-      phase: 'fling', color: '#ffac57', touched: false, attempt });
+    const hand = posePoint(fighter, [.947, .657]);
+    const drop = Math.max(0, floor - (hand ? hand.y + 29 * serpentScale : floor - 35));
+    const release = clamp(hand?.x ?? fighter.x + face * 98 * fighterScale, arenaBounds.left, arenaBounds.right);
+    const distance = clamp((other.x - release) * face, 60, 410);
+    hazards.push({ type: 'ouroboros', owner, x: release, y: floor - drop, drop, face, life: 1.65, phaseTime: 0, rotation: 0,
+      goal: clamp(release + face * distance, arenaBounds.left, arenaBounds.right),
+      phase: 'roll', color: '#ffac57', attempt });
   } else if (move.spawn === 'anchor') {
     playSound('anchor');
     const end = face > 0 ? stageBounds.right : stageBounds.left;
     const release = clamp(fighter.x + face * 15, stageBounds.left, stageBounds.right);
     const distance = Math.abs(end - release);
-    const speed = Math.max(1120, distance / .9);
-    hazards.push({ type: 'anchor', owner, x: release, end, speed, y: fighter.y - 81, face,
+    const speed = strike.raging ? Math.max(1650, distance / .65) : Math.max(1120, distance / .9);
+    hazards.push({ type: 'anchor', owner, x: release, end, speed, y: fighter.y - anchorHeight, face,
       life: distance / speed + .1, color, settled: false, attempt });
   } else if (move.spawn === 'rage') {
     fighter.rageCharge = 0;
     fighter.rageUntil = combatTime + move.duration;
     playSound('rage');
     playFighterReaction(fighter, 'rage', 1);
-    effects.push({ x: fighter.x, y: fighter.y - 78, color: '#ffc082', life: .26, rageBurst: true,
-      reach: move.burst?.reach ?? 82 });
-    if (move.burst && other && grounded(other) && Math.abs(other.x - fighter.x) <= move.burst.reach) {
-      hit = { target: other, source: fighter, strike, face: Math.sign(other.x - fighter.x) || face,
-        move: { damage: move.burst.damage, pushDistance: move.burst.pushDistance, fixedDamage: true } };
+    effects.push({ x: fighter.x, y: fighter.y - 78 * fighterScale, color: '#ffc082', life: .26, rageBurst: true,
+      reach: move.burst?.reach ?? 82, wide: Boolean(move.burst?.disorientation) });
+    const burst = move.burst;
+    if (burst && other) {
+      const direction = Math.sign(other.x - fighter.x) || face;
+      if (burst.disorientation) disorientFromShout(other, direction, burst.disorientation);
+      const clearance = standingBodyGap(fighter, other) - baseBodyGap(fighter, other);
+      if (grounded(other) && Math.abs(other.x - fighter.x) <= burst.reach + clearance) {
+        hit = { target: other, source: fighter, strike, face: direction,
+          move: { damage: burst.damage, pushDistance: burst.pushDistance, fixedDamage: true } };
+      }
     }
   } else if (move.spawn === 'arthur') {
     playSound(strike.raging ? 'arthurRage' : 'arthur');
@@ -595,10 +1079,33 @@ function abilityEffect(fighter, strike, other) {
       life: 1.01, wait: .11, gait: 0, color: '#f5bc79', settled: false, attempt, raging: strike.raging });
   } else if (move.spawn === 'portal') {
     playSound('stone');
-    hazards.push({ type: 'portal', owner, x: clamp(fighter.x + face * 214, stageBounds.left, stageBounds.right),
-      y: floor, face, life: .64, age: 0, radius: 48, color: '#b88aff', touched: false, attempt });
+    hazards.push({ type: 'portal', owner, x: strike.portalX ?? other.x,
+      y: floor, face, life: .64, age: 0, radius: portalRadius, color: '#b88aff', touched: false, attempt });
   } else if (move.spawn === 'blink') {
     blinkFighter(fighter, strike);
+  } else if (move.spawn === 'wetAnchor') {
+    playSound('mire');
+    const aim = strike.wetAnchorAim;
+    const edge = aim.side < 0 ? arenaBounds.left : arenaBounds.right;
+    const start = edge + aim.side * wetAnchorEntryOffset;
+    other.wetAnchorMark = aim;
+    delete strike.wetAnchorAim;
+    hazards.push({ type: 'wetAnchor', owner, aim, start, x: start, y: floor, face: -aim.side,
+      age: 0, life: wetAnchorArrival + .72, holding: false, color: '#b7dec5', attempt });
+  } else if (move.spawn === 'wetBrood') {
+    playSound('mire');
+    effects.push({ x: fighter.x, y: floor, life: .72, wetPool: true });
+    const ritual = { remaining: wetChildPaths.length };
+    fighter.wetRitual = ritual;
+    fighter.strike = null;
+    fighter.guard = fighter.crouch = fighter.walking = fighter.running = false;
+    fighter.knock = 0;
+    clearCombatBuffer(fighter);
+    for (const path of wetChildPaths) {
+      const start = clamp(fighter.x + face * 23, stageBounds.left, stageBounds.right);
+      hazards.push({ ...path, type: 'wetChild', owner, start, x: start, y: floor, face, life: 2.45,
+        age: 0, gait: path.wait * 5, color: '#b7dec5', attempt, airborne: false, ritual });
+    }
   } else {
     playSound('mire');
     for (let index = 0; index < 5; index++) {
@@ -616,8 +1123,8 @@ function emitHiccup(fighter, strike) {
   const forward = strike.face === 1 ? 0 : Math.PI;
   const angles = [jitter(.055), -.44 + jitter(.23), .39 + jitter(.20), -.92 + jitter(.22),
     2.35 + jitter(.52), -2.54 + jitter(.45)].map(angle => forward + strike.face * angle);
-  const x = fighter.x + strike.face * (pulse % 2 ? 18 : 29);
-  const y = fighter.y - (pulse % 2 ? 116 : 127);
+  const x = fighter.x + strike.face * (pulse % 2 ? 18 : 29) * fighterScale;
+  const y = fighter.y - (pulse % 2 ? 116 : 127) * fighterScale;
   hazards.push({ type: 'hiccup', owner: fighter.index, x, y, angles, radius: 5,
     speed: 740 + jitter(106), range: hiccupRange, life: .77, touched: false, color: '#e8a7f8', attempt: strike.attempt });
   if (!pulse) showLines([[fighter.index, strike.ability.name]], 1.05);
@@ -632,6 +1139,19 @@ function advanceStrike(fighter, dt) {
   if (!strike) return;
   const { move } = strike;
   strike.elapsed += dt;
+  if (move.charge && !strike.chargeReady) {
+    if (fighter.attackHeld?.[strike.key]) strike.heldCharge = (strike.heldCharge ?? 0) + dt;
+    if (fighter.attackHeld?.[strike.key] && strike.heldCharge < move.charge.max) return;
+    const fraction = clamp(((strike.heldCharge ?? 0) - .08) / (move.charge.max - .08), 0, 1);
+    const scale = (from, to) => from + (to - from) * fraction;
+    strike.move = { ...move, startup: Math.max(move.startup, strike.elapsed),
+      damage: Math.round(scale(move.damage, move.charge.damage)), projectile: scale(move.projectile, move.charge.projectile),
+      lob: { riseSpeed: scale(move.lob.riseSpeed, move.charge.lob.riseSpeed), gravity: scale(move.lob.gravity, move.charge.lob.gravity) },
+      poisonTicks: fraction < .5 ? 1 : 2 };
+    strike.chargeReady = true;
+    return;
+  }
+  if (strike.spitTarget && strike.elapsed >= strike.spitAt) launchSpitFollowUp(fighter, strike);
   if (move.cat && !strike.catCue && strike.elapsed >= move.startup) {
     playSound('cat' + move.cat);
     strike.catCue = true;
@@ -649,6 +1169,7 @@ function strikeHit(fighter, other) {
   const strike = fighter.strike;
   if (!strike) return;
   const { move, face } = strike;
+  if (move.charge && !strike.chargeReady) return;
   if (move.spawn === 'hiccup') {
     const pulse = strike.pulses ?? 0;
     if (pulse < 3 && strike.elapsed >= move.startup + pulse * hiccupBeat) emitHiccup(fighter, strike);
@@ -677,13 +1198,10 @@ function strikeHit(fighter, other) {
       effects.push({ x: fighter.x + face * 37, y: fighter.y - move.height, face, reach: move.reach - 37,
         color: fighter.model.spark, life: .27, feedback: true });
     } else if (move.visual === 'microphone') playSound('micLift');
+    else if (move.pose === 'katana-slash') playSound('katana');
   }
-  const attack = meleeHitbox(fighter, strike);
-  if (!attack) return;
-  const target = hurtbox(other);
-  strike.contactResult = meleeMissReason(fighter, other, strike, attack, target);
-  if (strike.contactResult) return;
-  const contact = hurtboxContact(target, attack);
+  const contact = meleeContact(fighter, other, strike);
+  if (contact === null || strike.contactResult) return;
   if (!contact) {
     strike.contactResult = 'Удар прошёл мимо силуэта';
     return;
@@ -692,57 +1210,184 @@ function strikeHit(fighter, other) {
   return { target: other, move, face, ...contact, color: fighter.model.spark, source: fighter, strike };
 }
 
+function launchSpitFollowUp(fighter, strike) {
+  const target = strike.spitTarget;
+  strike.spitTarget = null;
+  const { face, attempt } = strike;
+  const gravity = gravityFor(target);
+  const landingTime = (Math.sqrt(target.vy ** 2 + 2 * gravity * Math.max(0, floor - target.y)) - target.vy) / gravity;
+  const time = Math.max(.22, landingTime + .065);
+  const mouth = posePoint(fighter, [.658, .124]);
+  const start = clamp(mouth?.x ?? fighter.x + face * 42, arenaBounds.left, arenaBounds.right);
+  const y = mouth?.y ?? fighter.y - 154 * fighterScale;
+  const move = { damage: swampFollowUpDamage, fixedDamage: true, damageOnly: true, visual: 'swamp-spit' };
+  strike.spitPending = true;
+  projectiles.push({ owner: fighter.index, source: fighter, x: start, start, end: start, y, releaseY: y,
+    face, move, color: '#b7dec5', elapsed: 0, landingTime: time, strike, attempt, proneTarget: target });
+}
+
+function flySpitFollowUp(shot, dt, hits) {
+  const target = shot.proneTarget;
+  shot.elapsed += dt;
+  const left = Math.max(0, shot.landingTime - shot.elapsed);
+  const drift = target.knock * -Math.expm1(-knockDecay * left) / knockDecay;
+  const aim = clamp(target.x + target.airX * left + drift, stageBounds.left, stageBounds.right);
+  const progress = Math.min(1, shot.elapsed / shot.landingTime);
+  shot.x = shot.start + (aim - shot.start) * progress;
+  shot.face = Math.sign(aim - shot.start) || shot.face;
+  shot.y = shot.releaseY + (floor - 17 - shot.releaseY) * progress - 300 * progress * (1 - progress);
+  if (left > 0) return true;
+  shot.strike.spitPending = false;
+  if (target.hp && target.downed && grounded(target)) {
+    hits.push({ target, move: shot.move, owner: shot.owner, source: shot.source, strike: shot.strike,
+      attempt: shot.attempt, face: shot.face, color: shot.color, x: shot.x, y: shot.y });
+  } else {
+    effects.push({ x: shot.x, y: shot.y, color: shot.color, life: .24, swampSplash: true });
+    battleTelemetry.finishSeries(shot.strike, shot.owner);
+  }
+  return false;
+}
+
+function advanceSwampPoison(fighter, hits) {
+  const poison = fighter.swampPoison;
+  if (!poison || combatTime < poison.next) return;
+  hits.push({ target: fighter, owner: poison.owner, move: swampPoisonTick, attempt: poison.attempt,
+    x: fighter.x, y: fighter.y - 40, face: poison.face, color: '#adcea6' });
+  poison.next += .34;
+  if (!--poison.ticks) fighter.swampPoison = null;
+}
+
+function projectileContactBand(shot, from, fromY) {
+  const { x, y, face, move } = shot;
+  const band = move.projectileBand ?? 8;
+  if (move.visual !== 'katana') {
+    return { left: Math.min(from, x) - 10, right: Math.max(from, x) + 10,
+      top: Math.min(fromY, y) - band, bottom: Math.max(fromY, y) + band };
+  }
+  const pommel = katanaBlade.pommel * fighterScale;
+  const tip = katanaBlade.tip * fighterScale;
+  return { left: Math.min(from, x) + (face > 0 ? pommel : -tip), right: Math.max(from, x) + (face > 0 ? tip : -pommel),
+    top: y - katanaBlade.rise * fighterScale - band, bottom: y + band };
+}
+
 function flyProjectiles(dt, hits) {
   projectiles = projectiles.filter(shot => {
     if (!shot.launched) {
       shot.launched = true;
-      playSound(shot.move.visual === 'rule' ? 'rule' : 'mire');
-      effects.push({ x: shot.x, y: shot.y, color: shot.color, face: shot.face, life: .22, pulse: true });
+      playSound(shot.move.visual === 'swamp-spit' ? 'swampSpit' :
+        shot.move.visual === 'katana' ? 'katana' : shot.move.visual === 'rule' ? 'rule' : 'mire');
+      if (shot.move.visual !== 'katana') {
+        effects.push({ x: shot.x, y: shot.y, color: shot.color, face: shot.face, life: .22, pulse: true });
+      }
     }
+    if (shot.proneTarget) return flySpitFollowUp(shot, dt, hits);
     const from = shot.x;
+    const fromY = shot.y;
+    if ((shot.end - from) * shot.face < 0) return false;
     const step = shot.move.projectile * dt;
-    const travelling = (shot.end - from) * shot.face > step;
+    shot.elapsed += dt;
+    const travelling = shot.landingTime ? shot.elapsed < shot.landingTime : (shot.end - from) * shot.face > step;
     shot.x = travelling ? from + shot.face * step : shot.end;
     if (!inArena(shot.x)) return false;
+    if (shot.move.lob) {
+      const { riseSpeed, gravity } = shot.move.lob;
+      const time = Math.min(shot.elapsed, shot.landingTime ?? Infinity);
+      shot.y = shot.releaseY - riseSpeed * time + gravity * time ** 2 / 2;
+      if (shot.landingTime && travelling) return true;
+    }
+    if (shot.touched) return travelling;
     const target = fighters[1 - shot.owner];
     if (shot.move.level === 'high' && target.crouch) return travelling;
-    const band = shot.move.projectileBand ?? 8;
-    const contact = hurtboxInBand(target, Math.min(from, shot.x) - 10, Math.max(from, shot.x) + 10, shot.y - band, shot.y + band);
-    if (!contact) return travelling;
-    hits.push({ target, move: shot.move, face: shot.face, ...contact, color: shot.color, attempt: shot.attempt, owner: shot.owner });
-    return false;
+    const { left, right, top, bottom } = projectileContactBand(shot, from, fromY);
+    const contact = hurtboxInBand(target, left, right, top, bottom);
+    if (!contact) {
+      if (shot.move.lob && (shot.y >= floor || !travelling)) {
+        effects.push({ x: shot.x, y: Math.min(floor, shot.y), color: '#d9f4d0', life: .24, swampSplash: true });
+        return false;
+      }
+      return travelling;
+    }
+    hits.push({ target, move: shot.move, face: shot.face, ...contact,
+      color: shot.color, attempt: shot.attempt, owner: shot.owner, source: shot.source, strike: shot.strike });
+    shot.touched = true;
+    return Boolean(shot.move.projectileToEdge && travelling);
   });
+}
+
+function serpentBlastBounds(x) {
+  return { left: x - serpentRadius, right: x + serpentRadius, top: floor - serpentBlastHeight, bottom: floor + 3 };
 }
 
 function moveOuroboros(hazard, target, dt, hits) {
   hazard.phaseTime += dt;
-  if (hazard.phase === 'fling') {
-    const delta = hazard.goal - hazard.x;
-    hazard.x += Math.sign(delta) * Math.min(Math.abs(delta), 625 * dt);
-    hazard.y = floor - Math.sin(Math.PI * Math.min(1, hazard.phaseTime / .49)) * 65;
-    if (hazard.phaseTime >= .49 && Math.abs(delta) < 8) {
-      hazard.phase = 'aim';
+  if (hazard.phase === 'roll') {
+    const from = hazard.x;
+    const step = Math.min(Math.abs(hazard.goal - from), serpentSpeed * dt);
+    hazard.x += Math.sign(hazard.goal - from) * step;
+    hazard.y = floor - hazard.drop * Math.max(0, 1 - hazard.phaseTime / .09);
+    hazard.rotation += step / (29 * serpentScale);
+    const contact = hurtboxInBand(target, Math.min(from, hazard.x) - 25 * serpentScale,
+      Math.max(from, hazard.x) + 25 * serpentScale, hazard.y - 51 * serpentScale, hazard.y + 3);
+    if (contact) hits.push({ target, move: serpentRollHit, face: hazard.face, ...contact,
+      color: hazard.color, attempt: hazard.attempt, owner: hazard.owner });
+    if (contact || Math.abs(hazard.goal - hazard.x) < 1) {
+      hazard.phase = 'fuse';
       hazard.phaseTime = 0;
       hazard.y = floor;
     }
     return true;
   }
-  if (hazard.phase === 'aim' && hazard.phaseTime >= .29) {
-    hazard.phase = 'fire';
-    hazard.phaseTime = 0;
-    playSound('serpentFire');
+  if (hazard.phaseTime < serpentFuse) return true;
+  playSound('serpentBlast');
+  const bounds = serpentBlastBounds(hazard.x);
+  effects.push({ x: hazard.x, y: floor, life: serpentBlastLife, serpentBlast: bounds });
+  const contact = hurtboxInBand(target, bounds.left, bounds.right, bounds.top, bounds.bottom);
+  if (contact) hits.push({ target, move: serpentBlast, face: Math.sign(target.x - hazard.x) || hazard.face,
+    ...contact, color: hazard.color, attempt: hazard.attempt, owner: hazard.owner });
+  return false;
+}
+
+function moveWetChild(child, target, dt, hits) {
+  if (child.wait > 0) {
+    child.wait -= dt;
+    return true;
   }
-  if (hazard.phase === 'fire' && !hazard.touched) {
-    const start = hazard.x + hazard.face * 32;
-    const end = start + hazard.face * 196 * Math.min(1, hazard.phaseTime / .11);
-    const y = hazard.y - 49;
-    const contact = hurtboxInBand(target, Math.min(start, end), Math.max(start, end), y - 10, y + 10);
-    if (contact) {
-      hazard.touched = true;
-      hits.push({ target, move: serpentHit, face: hazard.face, ...contact, color: hazard.color, attempt: hazard.attempt, owner: hazard.owner });
-    }
+  if (child.duration === undefined) {
+    const crawl = child.style === 'crawl';
+    const offset = child.face * (crawl ? 52 : 24);
+    child.end = clamp(target.x + offset, stageBounds.left, stageBounds.right);
+    child.duration = clamp(Math.abs(child.end - child.start) / child.speed, .44, 1.36);
   }
-  return hazard.phase !== 'fire' || hazard.phaseTime < .31;
+  child.age += dt;
+  child.gait += dt * 19;
+  const progress = clamp(child.age / child.duration, 0, 1);
+  const previousX = child.x;
+  child.x = child.start + (child.end - child.start) * progress;
+  child.y = floor - child.rise * 4 * progress * (1 - progress);
+  child.airborne = child.rise > 0 && child.y < floor - 12;
+  const crawl = child.style === 'crawl';
+  if (crawl && progress < 1 && (child.x - target.x) * child.face < 14) return true;
+  const width = crawl ? 43 : 26;
+  const contact = hurtboxInBand(target, Math.min(previousX, child.x) - width, Math.max(previousX, child.x) + width,
+    child.y - (crawl ? 35 : 53), child.y + 4);
+  if (contact) {
+    const face = Math.sign(target.x - child.x) || child.face;
+    const level = child.rise ? 'overhead' : 'low';
+    const last = child.ritual.remaining === 1;
+    const move = last ? { ...wetChildHit, level, lightDisorientation: wetArrivalStun, followUp: 'wetReturn' } :
+      { ...wetChildHit, level };
+    hits.push({ target, move, face, ...contact, color: child.color,
+      attempt: child.attempt, owner: child.owner });
+    return false;
+  }
+  return progress < 1;
+}
+
+function burstWetChild(child) {
+  child.ritual.remaining--;
+  child.ritual.lastX = child.x;
+  effects.push({ x: child.x, y: child.y - 15, color: child.color, life: .24, swampSplash: true });
+  return false;
 }
 
 function moveHiccup(wave, target, dt, hits) {
@@ -777,7 +1422,7 @@ function moveAnchor(thread, target, dt, hits) {
   if (thread.settled) {
     if (thread.bound) {
       thread.x = target.x;
-      thread.y = target.y - 81;
+      thread.y = target.y - anchorHeight;
     }
     return true;
   }
@@ -814,28 +1459,83 @@ function moveArthur(cat, target, dt, hits) {
   return cat.settled || (inArena(cat.x) && Math.abs(cat.x - cat.start) <= 318);
 }
 
+function portalBounds(x, radius = portalRadius) {
+  return { left: x - radius, right: x + radius, top: floor - 51, bottom: floor + 3 };
+}
+
 function movePortal(portal, target, dt, hits) {
   const before = portal.age;
   portal.age += dt;
   if (portal.age < portalWarmup || portal.touched || before >= portalWarmup + portalActive) return;
   if (before < portalWarmup) playSound('rift');
-  const contact = hurtboxInBand(target, portal.x - portal.radius, portal.x + portal.radius, floor - 51, floor + 3);
+  const contact = hurtboxContact(hurtbox(target), portalBounds(portal.x, portal.radius));
   if (!contact) return;
   portal.touched = true;
   hits.push({ target, move: portalHit, face: portal.face, ...contact, color: portal.color, attempt: portal.attempt, owner: portal.owner });
 }
 
+function moveWetAnchor(hazard, target, dt) {
+  if (hazard.holding) return wetAnklesHeld(target);
+  hazard.age += dt;
+  const { aim } = hazard;
+  if (hazard.age < wetAnchorArrival) {
+    hazard.x = aim.origin + (hazard.start - aim.origin) * (1 - hazard.age / wetAnchorArrival);
+    return true;
+  }
+  if (hazard.age - dt < wetAnchorArrival) hazard.x = aim.origin;
+  const finish = outcome => {
+    if (target.wetAnchorMark === aim) target.wetAnchorMark = null;
+    battleTelemetry.contact(target, hazard.attempt, null, outcome, 0, target.hp, target.hp, hazard.face);
+  };
+  if (aim.escaped || hazard.life <= 0) {
+    finish('evade');
+    return false;
+  }
+  const delta = target.x - hazard.x;
+  if (Math.abs(delta) > 4) hazard.face = Math.sign(delta);
+  hazard.x += clamp(delta, -960 * dt, 960 * dt);
+  if (Math.abs(target.x - hazard.x) > 18 || !grounded(target) || target.downed || target.wetRitual) return true;
+
+  finish('hit');
+  target.wetAnkleUntil = combatTime + wetAnchorDuration;
+  target.running = false;
+  target.jumpUntil = target.takeoff = 0;
+  hazard.holding = true;
+  hazard.life = wetAnchorDuration;
+  playSound('lock');
+  return true;
+}
+
+function moveSummon(hazard, target, dt, hits, captive = false) {
+  hazard.wait = Math.max(0, hazard.wait - dt);
+  if (hazard.wait > 0) return true;
+  const delta = target.x - hazard.x;
+  const face = delta < 0 ? -1 : 1;
+  hazard.face = face;
+  hazard.x += face * Math.min(Math.abs(delta), 254 * dt);
+  hazard.gait += dt * 15;
+  const contact = hurtboxInBand(target, hazard.x - 31, hazard.x + 31, floor - 49, floor + 3);
+  if (!contact) return true;
+  effects.push({ x: contact.x, y: contact.y, color: hazard.color, life: .24, swampSplash: true });
+  hits.push({ target, move: captive ? { ...summonHit, damageOnly: true } : summonHit, face, ...contact,
+    color: hazard.color, attempt: hazard.attempt, owner: hazard.owner, released: captive });
+  return false;
+}
+
 function flyHazards(dt, hits) {
   hazards = hazards.filter(hazard => {
     hazard.life -= dt;
-    if (hazard.life <= 0) return false;
     const target = fighters[1 - hazard.owner];
+    if (hazard.type === 'wetChild') {
+      return (hazard.life > 0 && moveWetChild(hazard, target, dt, hits)) || burstWetChild(hazard);
+    }
+    if (hazard.type === 'wetAnchor') return moveWetAnchor(hazard, target, dt);
+    if (hazard.life <= 0) return false;
     if (hazard.type === 'hiccup') {
       moveHiccup(hazard, target, dt, hits);
       return hazard.radius < hazard.range;
     }
     if (hazard.type === 'ouroboros') {
-      hazard.age += dt;
       return moveOuroboros(hazard, target, dt, hits);
     }
     if (hazard.type === 'anchor') return moveAnchor(hazard, target, dt, hits);
@@ -844,8 +1544,8 @@ function flyHazards(dt, hits) {
       movePortal(hazard, target, dt, hits);
       return true;
     }
-    hazard.wait = Math.max(0, hazard.wait - dt);
     if (hazard.type === 'cloud') {
+      hazard.wait = Math.max(0, hazard.wait - dt);
       hazard.age += dt;
       hazard.radius = 31 + 64 * Math.min(1, hazard.age / .70);
       const contact = !hazard.wait && hurtboxInBand(target, hazard.x - hazard.radius, hazard.x + hazard.radius,
@@ -856,48 +1556,66 @@ function flyHazards(dt, hits) {
       }
       return true;
     }
-    if (hazard.wait > 0) return true;
-    const delta = target.x - hazard.x;
-    const face = delta < 0 ? -1 : 1;
-    hazard.face = face;
-    hazard.x += face * Math.min(Math.abs(delta), 254 * dt);
-    hazard.gait += dt * 15;
-    const contact = hurtboxInBand(target, hazard.x - 31, hazard.x + 31, floor - 49, floor + 3);
-    if (!contact) return true;
-    hits.push({ target, move: summonHit, face, ...contact, color: hazard.color, attempt: hazard.attempt, owner: hazard.owner });
-    return false;
+    return moveSummon(hazard, target, dt, hits);
   });
 }
 
+function resolveCombatHits(hits) {
+  if (!hits.length) return;
+  const interrupts = hits.filter(({ target, move }) =>
+    move.interruptsSeries && !move.damageOnly && (target.strike?.linkTarget || target.strike?.depth > 1));
+  if (!interrupts.length) {
+    hits.forEach(applyHit);
+    return;
+  }
+  const stopped = new Set();
+  for (const hit of interrupts) {
+    const before = hit.target.strike;
+    applyHit(hit);
+    if (before && hit.target.strike !== before) stopped.add(before);
+  }
+  for (const hit of hits) {
+    if (!interrupts.includes(hit) && !stopped.has(hit.strike)) applyHit(hit);
+  }
+}
+
 function applyHit({ target, move, face, x, y, color, source, strike, released, owner, thread, attempt = strike?.attempt }) {
-  if (activeThrow || !target.hp || target.downed) return;
+  const proneDamage = target.downed && move.hitsProne;
+  if ((activeThrow && !released) || !target.hp || target.wetRitual || (target.downed && !move.damageOnly && !proneDamage)) return;
+  const katana = move.visual === 'katana';
   const pushOnly = move.pushDistance !== undefined;
   const recovering = target.breakoutPending || combatTime < target.escapeUntil;
-  const evading = !move.throw && move.level !== 'low' && target.backstep > .071;
-  if (!pushOnly && (recovering || evading)) {
+  const evading = !move.throw && (move.level !== 'low' || move.wetChild) && target.backstep > .071;
+  if (!pushOnly && !move.damageOnly && !proneDamage && (recovering || evading)) {
     if (strike) strike.contactResult = recovering ? 'Окно для выхода' : 'Соперник уклонился';
-    effects.push({ x, y, color: '#e1d6a2', life: .17, guard: true, face });
+    if (!katana) effects.push({ x, y, color: '#e1d6a2', life: .17, guard: true, face });
     battleTelemetry.contact(target, attempt, strike, recovering ? 'escape' : 'evade', 0, target.hp, target.hp, face);
     return;
   }
-  if (move.pose === 'throw-grab' && !released) {
+  if ((move.pose === 'throw-grab' || move.pose === 'scruff' || move.pose === 'grabLow') && !released) {
     startGrapple({ target, move, face, x, y, color, source, strike });
     return;
   }
-  const guarded = !pushOnly && !move.throw && target.guard && target.face === -face &&
+  const guarded = !pushOnly && !move.damageOnly && !move.throw && target.guard && (move.wetChild || target.face === -face) &&
     (move.level !== 'low' || target.crouch) && (move.level !== 'overhead' || !target.crouch);
+  if (move.swampDive && !guarded && !released) {
+    startSwampDive({ target, move, face, x, y, color, source, strike });
+    return;
+  }
   const heavy = isHeavyStrike(move);
   if (strike) strike.contactResult = guarded ? 'Блок' : 'Попадание';
   const attacker = source ?? (owner === undefined ? null : fighters[owner]);
   const multiplier = !move.fixedDamage && rageActive(attacker) ? attacker.rageMove.damageMultiplier : 1;
-  const damage = guarded ? (move.chip ?? (move.projectile ? 2 : 0)) :
+  const baseDamage = guarded ? (move.chip ?? (move.projectile ? 2 : 0)) :
     Math.min(move.seriesDamageLimit ?? Infinity, Math.round(move.damage * multiplier));
+  const damage = roundHealth(baseDamage * damageScale);
   const before = target.hp;
-  if (!target.invulnerable) target.hp = Math.max(guarded || pushOnly ? 1 : 0, target.hp - damage);
+  const minimumHp = guarded || pushOnly || move.nonlethal ? Math.min(before, 1) : 0;
+  if (!target.invulnerable) target.hp = roundHealth(Math.max(minimumHp, before - damage));
   const hpAfterDamage = target.hp;
-  const dealt = target.invulnerable ? damage : before - hpAfterDamage;
+  const dealt = target.invulnerable ? damage : roundHealth(before - hpAfterDamage);
   if (!guarded && target.rageMove && !rageActive(target)) {
-    target.rageCharge = Math.min(target.rageMove.damageThreshold, target.rageCharge + dealt);
+    target.rageCharge = Math.min(target.rageMove.damageThreshold, roundHealth(target.rageCharge + dealt));
   }
   const restored = !target.hp && target.model.reviveHealth && !revived[target.index];
   if (restored) {
@@ -907,6 +1625,23 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     effects.push({ x: target.x, y: target.y - 63, color: '#b3edd0', life: .64, guard: false, face, revive: true });
     playSound('revive');
   }
+  if (move.damageOnly || move.gentle || proneDamage) {
+    battleTelemetry.contact(target, attempt, strike, guarded ? 'block' : 'hit', dealt, before, hpAfterDamage, face);
+    if (strike?.spitAt !== undefined) battleTelemetry.finishSeries(strike, source.index);
+    if (dealt && target.hp && !restored && target.downed && grounded(target)) {
+      const budget = target.proneExtensionLeft ?? 0;
+      const extra = Math.min(budget, Math.max(.09, proneHitReaction - target.downed));
+      target.downed += extra;
+      target.proneExtensionLeft = budget - extra;
+      target.proneHitAt = combatTime;
+      target.flash = .13;
+      playFighterReaction(target, 'body', 1);
+    }
+    if (dealt && move.visual === 'swamp-spit') {
+      effects.push({ x, y, color: color ?? '#cbe5bb', life: .24, swampSplash: true });
+    }
+    return;
+  }
   if (pushOnly) {
     const edge = face > 0 ? stageBounds.right : stageBounds.left;
     const room = Math.max(0, (edge - target.x) * face);
@@ -915,16 +1650,20 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     battleTelemetry.contact(target, attempt, strike, 'hit', dealt, before, hpAfterDamage, face);
     return;
   }
-  let pressureEnds = false;
-  if (!guarded && !thread && !(strike?.depth > 1)) {
+  const airborne = !grounded(target);
+  const forcesFlight = Boolean(move.launch || move.knockdown);
+  const relaunch = forcesFlight && airborne && !target.jumping;
+  const airLimit = relaunch && (target.airRelaunches ?? 0) >= 1;
+  let pressureEnds = !guarded && airLimit;
+  if (!guarded && !thread && !move.wetChild && !move.interruptsSeries && !(strike?.depth > 1)) {
     const previous = target.pressure;
     const hits = previous && combatTime - previous.time <= pressureInterval ? previous.hits + 1 : 1;
-    pressureEnds = hits >= 3;
+    pressureEnds ||= hits >= 3;
     target.pressure = { hits, time: combatTime };
   }
-  if (!guarded && (pressureEnds || move.finisher || released)) openRecoveryWindow(target);
+  if (!guarded && (pressureEnds || move.finisher || (released && move.pose !== 'grabLow'))) openRecoveryWindow(target);
   if (strike && !guarded) {
-    strike.dealt += dealt;
+    strike.dealt = roundHealth(strike.dealt + dealt);
     strike.connected = !pressureEnds;
     if (strike.routes.length && strike.connected) {
       strike.linkTarget = target;
@@ -932,40 +1671,70 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     }
     if (strike.depth > 1 && !restored) {
       showLines([[source.index, strike.combo.name + ' · ' + strike.depth +
-        (strike.depth > 4 ? ' ударов' : ' удара') + (target.invulnerable ? '' : ' · ' + strike.dealt + ' HP')]], .88);
+        (strike.depth > 4 ? ' ударов' : ' удара') + (target.invulnerable ? '' : ' · ' + formatHealth(strike.dealt) + ' HP')]], .88);
     } else if (strike.ability?.hitLines?.[target.model.id] && !restored) {
       showLines([[source.index, strike.ability.hitLines[target.model.id]]], .95);
     }
   }
   battleTelemetry.contact(target, attempt, strike, guarded ? 'block' : 'hit', dealt, before, hpAfterDamage, face);
-  if (strike?.completedRoute) battleTelemetry.finishSeries(strike, source.index);
-  target.flash = .12;
-  const airborne = !grounded(target);
-  const reaction = guarded ? 'guard' : move.grip ? 'grabbed' : move.knockdown ? 'trip' : move.launch || airborne ? 'launch' : 'body';
+  if (!guarded && !restored && target.hp && move.visual === 'swamp-spit') {
+    target.swampPoison = { owner, attempt, face, next: combatTime + .34, ticks: move.poisonTicks ?? 2 };
+  }
+  if (!guarded && move.visual === 'thread-trip') {
+    effects.push({ threadTrip: true, source, target, face, life: .30 });
+    playSound('anchor');
+  }
+  if (!guarded && !restored && target.hp && move.swampFollowUp) {
+    strike.spitTarget = target;
+    strike.spitAt = strike.elapsed + .14;
+  } else if (strike?.completedRoute) battleTelemetry.finishSeries(strike, source.index);
+  if (!katana) target.flash = .12;
+  const reaction = guarded ? 'guard' : move.grip ? 'grabbed' : move.knockdown && !airLimit ? 'trip' :
+    move.launch || airborne ? 'launch' : 'body';
   const reactionLength = move.grip ? .38 : move.finisher ? .29 : .23;
-  const disoriented = Boolean(!guarded && !restored && target.hp && move.lightDisorientation);
+  const cleanHit = !guarded && !restored && target.hp;
+  const controlTime = move.strongDisorientation ?? move.lightDisorientation;
+  const disorientation = cleanHit
+    ? Math.max(target.reaction?.disoriented ? target.stun : 0,
+      !pressureEnds || move.disorientsOnBreakout ? controlTime ?? 0 : 0)
+    : 0;
+  const disoriented = Boolean(disorientation || (cleanHit && controlTime));
+  const followUp = cleanHit && !target.breakoutPending && attacker && move.followUp
+    ? { owner: attacker.index, kind: move.followUp }
+    : move.hazard && disoriented ? target.reaction?.followUp : undefined;
   target.reaction = {
-    kind: reaction, age: 0, length: guarded ? .125 : move.hazard ? .095 : reactionLength,
-    from: face, finisher: guarded ? 0 : move.finisher, disoriented
+    kind: reaction, age: 0, length: Math.max(disorientation, guarded ? .125 : move.hazard ? .095 : reactionLength),
+    from: face, finisher: guarded ? 0 : move.finisher, disoriented, followUp,
+    strongDisorientation: Boolean(disorientation && (move.strongDisorientation || target.reaction?.strongDisorientation && target.stun))
   };
+  if (!guarded && move.interruptsSeries && target.strike) {
+    const interrupted = target.strike;
+    if (interrupted.comboTarget && !interrupted.linkTarget) openRecoveryWindow(interrupted.comboTarget);
+    closeCombo(interrupted);
+    target.strike = null;
+    clearCombatBuffer(target);
+    if (move.hazard) target.stun = Math.max(target.stun, .12);
+  }
   if (move.hazard) {
     if (!guarded && move.force) target.knock = face * move.force;
   } else {
+    if (guarded && (move.airOnly || move.swampDive)) source.airX = -face * 105;
     const linking = strike?.linkTarget && !source.exhausted && source.stamina >= seriesEnergy[strike.depth + 1];
     const pinned = face > 0 ? stageBounds.right - target.x < 32 : target.x - stageBounds.left < 32;
     target.knock = face * move.force * (guarded ? .34 : linking ? .52 : 1);
     const hitStun = move.hitStun ?? (move.finisher ? .20 : heavy ? .165 : .12);
-    target.stun = guarded ? .078 : move.knockdown ? .37 : move.launch ? .285 :
+    target.stun = guarded ? .078 : airLimit ? .073 : move.knockdown ? .37 : move.launch ? .285 :
       pressureEnds ? .073 : strike?.depth > 1 ? .155 : Math.min(hitStun, move.grip ? .34 : .20);
-    if (disoriented && !pressureEnds) target.stun = Math.max(target.stun, move.lightDisorientation);
+    if (disoriented) target.stun = Math.max(target.stun, disorientation);
     target.guardStun = guarded;
     if (source && pinned && !linking) source.knock = -face * (pressureEnds ? 325 : guarded ? 164 : 224);
     target.strike = null;
     discardComboBuffer(target);
     target.backstep = 0;
     if (!guarded) target.takeoff = 0;
-    if (!guarded && (move.launch || move.knockdown)) {
+    if (!guarded && forcesFlight && !airLimit) {
       if (target.anchorBind) target.anchorBind.pull = 0;
+      target.airRelaunches = relaunch ? (target.airRelaunches ?? 0) + 1 : 0;
       target.vy = -(move.launch ?? 205);
       target.roll = 0;
       target.airX = face * (move.throwSpeed ?? (move.knockdown ? 84 : clamp(move.force * .68, 115, 215)));
@@ -973,15 +1742,20 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
       target.jumping = false;
       target.landing = 0;
     }
-    hitStop = Math.max(hitStop, guarded || move.visual === 'hiccup' ? .024 : heavy ? .068 : .037);
-    shake = guarded ? 2 : heavy ? 7 : 3;
+    if (katana) {
+      if (!move.projectile && !guarded) hitStop = Math.max(hitStop, .025);
+    } else {
+      hitStop = Math.max(hitStop, guarded || move.visual === 'hiccup' ? .028 : heavy ? .087 : .052);
+    }
   }
   if (thread && !guarded && target.hp && !target.anchorBind) {
     thread.bound = true;
     thread.life = bindAnchor(target, attacker, face) + .13;
     showLines([[target.index, 'Под гипнозом']], anchorHypnosis);
   }
-  effects.push({ x, y, color: guarded ? '#d5efec' : color, life: .22, guard: guarded, face, pulse: Boolean(move.visual) });
+  if (!katana) {
+    effects.push({ x, y, color: guarded ? '#d5efec' : color, life: .22, guard: guarded, face, pulse: Boolean(move.visual) });
+  }
   playSound(guarded ? (target.crouch ? 'blockLow' : 'block') : move.knockdown ? 'trip' :
     move.launch ? 'launcher' : move.pose === 'headbutt' ? 'headbutt' : heavy ? 'heavy' : 'light');
   if (!guarded && !move.hazard) playFighterReaction(target, reaction, strike?.depth ?? 1);

@@ -5,10 +5,10 @@ registerFighter({
   lore: 'Жилетка, блокнот и правила на любой случай. Чёрный камень открывает дверь, а Лёха знает, как им воспользоваться.',
   heightCm: 167, weightKg: 60,
   armLengthCm: 70, legLengthCm: 86,
-  style: 'Невысокий и быстрый. Быстро начинает серии, держит среднюю дистанцию окриком и ставит портал на пути соперника.',
+  style: 'Невысокий и быстрый. Быстро начинает серии, держит дистанцию окриком и открывает разлом под соперником.',
   specialName: 'В проходе стоять нельзя · Чёрный камень',
   specialPoses: ['stone', 'clipboard'],
-  speed: 300, airSpeed: 401, jump: 695, width: 22, height: 140, spark: '#ffe28f', throwStyle: 'redirect',
+  speed: 300, airSpeed: 401, jump: 1098, width: 22, height: 140, spark: '#ffe28f', throwStyle: 'redirect',
   moves: buildNormals({
     highPunch: { startup: .072, reach: 91, height: 111, damage: 7 },
     lowPunch: { startup: .074, damage: 6, reach: 81, height: 109 },
@@ -23,14 +23,14 @@ registerFighter({
   abilities: [
     {
       name: 'В проходе стоять нельзя!', input: ['down', 'forward', 'highPunch'],
-      description: 'Лёха орёт, и ударная волна летит вперёд на среднюю дистанцию. Можно присесть под ней или поставить блок.',
-      move: { pose: 'cast', startup: .244, active: .085, recovery: .30, damage: 12, force: 267,
-        projectile: 615, projectileRange: 255, projectileHeight: 118, projectileBand: 15,
+      description: 'Лёха орёт, и ударная волна летит вперёд на 520 единиц. При попадании сильно отталкивает. Можно присесть или поставить блок.',
+      move: { pose: 'cast', startup: .244, active: .085, recovery: .30, damage: 12, force: 520,
+        projectile: 615, projectileRange: 520, projectileHeight: 118, projectileBand: 15,
         level: 'high', visual: 'rule', cooldown: 1.12 }
     },
     {
       name: 'Чёрный камень', input: ['down', 'down', 'highKick'],
-      description: 'Камень размыкает Сямжу на средней дистанции. На земле заранее виден разлом. Через мгновение удар из него подбрасывает стоящего над ним соперника.',
+      description: 'Отмечает место, где стоял соперник в начале замаха, даже у дальнего края арены. Разлом шириной 120 единиц подбрасывает после задержки. Спасают отход, прыжок или нижний блок.',
       move: { pose: 'stone', startup: .29, active: .085, recovery: .38, spawn: 'portal', cooldown: 2.25 }
     },
     {

@@ -32,6 +32,10 @@ test('every fighter from the game entry point has loadable art and a finisher re
   const context = loadRoster()
   const roster = runInContext('fighterRoster', context)
   const fighterSprites = runInContext('fighterSprites', context)
+  const wetChildSprites = runInContext('wetChildSprites', context)
+  for (const sprite of Object.values(wetChildSprites)) {
+    assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing sprite: ' + sprite.src)
+  }
   const finishers = runInContext('finishers', context)
   const profiles = scripts.filter(path => path.startsWith('fighters/'))
   assert.ok(roster.length >= 2)
@@ -101,7 +105,8 @@ test('arm and leg lengths affect contact at the edge of reach on either side', (
     const longLegs = { ...standard, legLengthCm: 98 };
     function hitsAtEdge(model, move, face) {
       const fighter = { model, x: 400, y: floor, face };
-      const other = { model: standard, x: 400 + face * (move.reach + standard.width * .79 + 1), y: floor, vy: 0 };
+      const gap = (move.reach + standard.width * .79) * fighterScale + 1;
+      const other = { model: standard, x: 400 + face * gap, y: floor, vy: 0 };
       startStrike(fighter, move);
       advanceStrike(fighter, move.startup + .01);
       return Boolean(strikeHit(fighter, other));
@@ -133,7 +138,18 @@ test('limb adjustment is capped and respects fixed reach and attacks by Arthur',
   assert.deepEqual(JSON.parse(checks), { punch: 6, kick: -6, fixed: 0, cat: 0, throw: 0 })
 })
 
-test('invalid limb lengths and unregistered grab poses are rejected before adding a fighter', () => {
+test('Shushun carries his extra health in the revival artifact and retains his attack timings', () => {
+  const context = loadRoster('graphics.js')
+  const stats = runInContext(`JSON.stringify(fighterRoster.filter(fighter => fighter.id==='shushun').map(fighter => ({
+    health:fighter.maxHealth, revive:fighter.reviveHealth, upper:fighter.moves.upper.startup,
+    lowKick:fighter.moves.lowKick.startup, force:fighter.moves.lowKick.force
+  })))`, context)
+  const [shushun] = JSON.parse(stats)
+  assert.deepEqual({ ...shushun, upper: Math.round(shushun.upper * 1000), lowKick: Math.round(shushun.lowKick * 1000) },
+    { health: 125, revive: 30, upper: 135, lowKick: 105, force: 205 })
+})
+
+test('invalid fighter dimensions, health and grab poses are rejected before adding a fighter', () => {
   const context = loadRoster('graphics.js')
   const count = runInContext('fighterRoster.length', context)
   for (const [field, value] of [
@@ -141,6 +157,9 @@ test('invalid limb lengths and unregistered grab poses are rejected before addin
     ['legLengthCm', 'Infinity'],
     ['armLengthCm', '0'],
     ['legLengthCm', '-1'],
+    ['maxHealth', '0'],
+    ['maxHealth', '1.5'],
+    ['maxHealth', 'Infinity'],
   ]) {
     assert.throws(() => runInContext(`registerFighter({ ...fighterRoster[0], id:'bad-profile', ${field}: ${value} })`, context),
       new RegExp('Invalid ' + field))
@@ -223,8 +242,8 @@ test('a contact strike shows the windup, extension and follow-through in their o
     const fighter = {model:fighterRoster[0], hp:125, x:400, y:floor, vy:0, face:1};
     const move = fighter.model.moves.highPunch;
     startStrike(fighter, move);
-    for (const elapsed of [0, move.startup - .001, move.startup, move.startup + move.active,
-      move.startup + move.active + move.recovery * .98]) {
+    for (const elapsed of [0, move.startup - .001, move.startup, move.startup + move.active + .01,
+      move.startup + move.active + .055, move.startup + move.active + move.recovery * .98]) {
       fighter.strike.elapsed = elapsed;
       drawFighter(canvas, fighter, false);
     }
@@ -233,6 +252,7 @@ test('a contact strike shows the windup, extension and follow-through in their o
   assert.deepEqual(JSON.parse(frames), [
     'assets/nikitos-idle.webp',
     'assets/nikitos-block-stand.webp',
+    'assets/nikitos-jab.webp',
     'assets/nikitos-jab.webp',
     'assets/nikitos-block-stand.webp',
     'assets/nikitos-idle.webp',
@@ -258,6 +278,52 @@ test('a combo buffers the next input until the first impact has had time to read
     JSON.stringify([held, fighter.strike.depth, fighter.buffer.length]);
   `, context)
   assert.deepEqual(JSON.parse(result), [true, 2, 0])
+})
+
+test('a confirmed long-range opener steps into the next hit without letting the defender act', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    const stageBounds = {left:44, right:1056};
+    let fighters;
+    const make = (id, x, face) => ({
+      model:fighterRoster.find(model => model.id === id), hp:125, x, lastX:x, face, y:floor, vy:0,
+      flash:0, knock:0, stun:0, downed:0, landing:0, stamina:100, buffer:[], escapeUntil:0
+    });
+    JSON.stringify([1, -1].map(face => {
+      const attacker = make('tanya', 530, face);
+      const defender = make('sanya', 530 + face * 208, -face);
+      fighters = [attacker, defender];
+      const route = attacker.model.combos.find(combo => combo.input.join('|') === 'highKick|highPunch|lowPunch|lowKick');
+      const [opener, next] = route.input;
+      startStrike(attacker, attacker.model.moves[opener], {routes:[route]});
+      const first = attacker.strike;
+      first.connected = first.landed = true;
+      first.elapsed = first.move.startup + .05;
+      first.linkTarget = defender;
+      first.followUpUntil = first.elapsed + seriesLinkWindow;
+      defender.stun = .025;
+      defender.knock = face * 92;
+      attacker.buffer.push({key:next});
+      const origin = attacker.x;
+      let countered = false;
+      let hit = null;
+      let clear = true;
+      for (let frame = 0; frame < 30 && !hit; frame++) {
+        const dt = 1 / 120;
+        combatTime += dt;
+        moveFighter(attacker, defender, {}, dt);
+        moveFighter(defender, attacker, {block:true}, dt);
+        separateFighters();
+        advanceStrike(attacker, dt);
+        hit = strikeHit(attacker, defender);
+        countered ||= defender.guard || defender.stun <= 0;
+        clear &&= (defender.x - attacker.x) * face >= standingBodyGap(attacker, defender) - .001;
+      }
+      return [hit?.strike.depth, (attacker.x - origin) * face > 24, countered, clear];
+    }));
+  `, context)
+  assert.deepEqual(JSON.parse(result), [[2, true, false, true], [2, true, false, true]])
 })
 
 test('a series charges only started links, and a shortfall leaves the queued strike available', () => {
@@ -308,7 +374,7 @@ test('alternating individual strikes triggers the same escape window and protect
     applyHit({target, move:{damage:15, projectile:420}, face:1});
     JSON.stringify([target.breakoutPending, stunAfterThree, before, target.hp]);
   `, context)
-  assert.deepEqual(JSON.parse(result), [true, .073, 100, 100])
+  assert.deepEqual(JSON.parse(result), [true, .073, 102.5, 102.5])
 })
 
 test('a missed contact reports horizontal distance or height from the actual hitbox', () => {
@@ -316,12 +382,12 @@ test('a missed contact reports horizontal distance or height from the actual hit
   const results = runInContext(`
     const model = fighterRoster[0];
     const fighter = {model, x:400, y:floor, face:1};
-    const other = {model, x:525, y:floor, vy:0};
+    const other = {model, x:560, y:floor, vy:0};
     const move = normalMoves.highPunch;
     const misses = [];
-    for (const x of [525, 470]) {
+    for (const x of [560, 470]) {
       other.x = x;
-      other.y = x === 525 ? floor : floor - 145;
+      other.y = x === 560 ? floor : floor - 200;
       startStrike(fighter, move);
       advanceStrike(fighter, move.startup);
       strikeHit(fighter, other);
@@ -363,7 +429,7 @@ test('a rotated silhouette rejects a contact in the empty corner of its enclosin
   const results = runInContext(`
     const model = fighterRoster[0];
     const fighter = { model, hp:125, x:550, y:floor - 100, vy:-10, face:-1,
-      roll:1, airTime:(2 * model.jump / gravity) * .32 };
+      jumping:true, roll:1, airTime:(2 * model.jump / jumpGravity) * .32 };
     const view = fighterFrame(fighter);
     const row = {left:.15, right:.85, top:.45, bottom:.53};
     spriteSilhouettes.set(view.frame, { rows:[row], bounds:row });
@@ -444,7 +510,7 @@ test('combat report reconciles health after chip, revival and infinite HP and ex
     const playFighterReaction = () => {};
     const showLines = () => {};
     const a = {index:0, model:fighterRoster[0], x:460, hp:125, y:floor};
-    const b = {index:1, model:fighterRoster[1], x:1090, hp:2, y:floor, vy:0, buffer:[], guard:true, face:-1};
+    const b = {index:1, model:fighterRoster[1], x:1090, hp:5, y:floor, vy:0, buffer:[], guard:true, face:-1};
     const fighters = [a,b];
     battleTelemetry.enabled = true;
     battleTelemetry.beginMatch({arena:'test'}, true);
@@ -463,15 +529,111 @@ test('combat report reconciles health after chip, revival and infinite HP and ex
   `, context)
   const round = JSON.parse(result)
   assert.equal(round.hpReconciled, true)
-  assert.deepEqual(round.contacts.map(({ damage, hpRemoved }) => [damage, hpRemoved]), [[1, 1], [1, 1], [15, 0]])
-  assert.equal(round.sides[1].healed, 15)
+  assert.deepEqual(round.contacts.map(({ damage, hpRemoved }) => [damage, hpRemoved]), [[3.6, 3.6], [1.4, 1.4], [13.5, 0]])
+  assert.equal(round.sides[1].healed, 30)
   assert.equal(round.sides[1].control.totalSeconds, .16)
   assert.equal(round.sides[1].control.longestSeconds, .16)
   assert.equal(round.sides[1].control.cornerSeconds, .16)
   assert.equal(round.hitStopSeconds, .05)
   assert.deepEqual(round.sides[0].attacks['ability:test'], {
-    label: 'Test', attempts: 1, hitAttempts: 1, blockedAttempts: 1, hits: 2, blocks: 1, damage: 17, hpRemoved: 2,
+    label: 'Test', attempts: 1, hitAttempts: 1, blockedAttempts: 1, hits: 2, blocks: 1, damage: 18.5, hpRemoved: 5,
   })
+})
+
+test('all fighters use separate resting, compression and recoil sprites on the floor', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    JSON.stringify(fighterRoster.map(model => {
+      const fighter = {model, hp:125, x:400, y:floor, vy:0, face:-1, downed:.4,
+        reaction:{kind:'body',from:1,age:0}};
+      const get = () => fighterFrame(fighter);
+      const normal = get();
+      fighter.reaction.prone = true;
+      const compressed = get();
+      fighter.reaction.age = .18;
+      const recoil = get();
+      fighter.reaction.age = .35;
+      const settled = get();
+      return [normal,compressed,recoil,settled].map(view=>({
+        pose:view.frame.src.slice(-20), uprightAxes:view.angle===0, foot:frameBottom(view)
+      }));
+    }));
+  `, context)
+  for (const [normal, compressed, recoil, settled] of JSON.parse(result)) {
+    assert.ok(normal.pose.endsWith('-prone-rest.webp'))
+    assert.ok(compressed.pose.endsWith('-prone-compress.webp'))
+    assert.ok(recoil.pose.endsWith('-prone-twist.webp'))
+    assert.deepEqual(settled, normal)
+    for (const frame of [normal, compressed, recoil]) {
+      assert.equal(frame.uprightAxes, true)
+      assert.equal(frame.foot, 424)
+    }
+  }
+})
+
+test('body collisions keep fighters apart on the ground and allow clear jumps', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const stageBounds = {left:44, right:1056};
+    const first = {model:fighterRoster[0], x:480, lastX:480, y:floor};
+    const second = {model:fighterRoster[1], x:520, lastX:560, y:floor};
+    const fighters = [first, second];
+    separateFighters();
+    const middle = [first.x, second.x];
+    Object.assign(first, {x:1049, lastX:1000});
+    Object.assign(second, {x:1056, lastX:1056});
+    separateFighters();
+    const corner = [first.x, second.x];
+    Object.assign(first, {x:540, lastX:500, y:floor - 170, roll:1});
+    Object.assign(second, {x:520, lastX:520});
+    separateFighters();
+    JSON.stringify([middle, corner, [first.x, second.x]]);
+  `, context)
+  const [middle, corner, crossing] = JSON.parse(result)
+  assert.ok(Math.abs((middle[1] - middle[0]) - 92.664) < 1e-9)
+  assert.equal((middle[0] + middle[1]) / 2, 500)
+  assert.equal(corner[1], 1056)
+  assert.ok(Math.abs((corner[1] - corner[0]) - 92.664) < 1e-9)
+  assert.deepEqual(crossing, [540, 520])
+})
+
+test('ground collisions separate the front edges of the sprites down to the boots', () => {
+  const context = loadCombat()
+  const [gap, expected, after] = JSON.parse(runInContext(`
+    const stageBounds = {left:44, right:1056};
+    const model = fighterRoster[1];
+    const frame = fighterSprites.get(model.id).idle;
+    spriteSilhouettes.set(frame, { rows: [
+      {left:.25, right:.70, top:.1, bottom:.5},
+      {left:.32, right:.50, top:.9, bottom:1},
+      {left:.75, right:.94, top:.9, bottom:1}
+    ] });
+    const first = {model, x:440, lastX:420, y:floor, vy:0};
+    const second = {model, x:480, lastX:495, y:floor, vy:0};
+    const fighters = [first, second];
+    const { width } = fighterSpriteSize(model, frame, frame);
+    separateFighters();
+    JSON.stringify([bodyGap(first, second), 2 * (.94 - spritePoses.idle) * width + stanceClearance, second.x - first.x]);
+  `, context))
+  assert.ok(Math.abs(gap - expected) < 1e-9)
+  assert.ok(Math.abs(after - expected) < 1e-9)
+})
+
+test('natural jumps clear the tallest stance without slowing knockback flights', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const tallest = Math.max(...fighterRoster.map(model => model.heightCm)) * fighterScale * 182 / 175;
+    const jumps = fighterRoster.map(model => {
+      const jumper = { jumping:true };
+      const acceleration = gravityFor(jumper);
+      return { headroom: model.jump ** 2 / (2 * acceleration) - tallest,
+        airtime: 2 * model.jump / acceleration };
+    });
+    JSON.stringify({ jumps, knockbackGravity: gravityFor({ jumping:false }) });
+  `, context)
+  const { jumps, knockbackGravity } = JSON.parse(result)
+  assert.ok(jumps.every(({ headroom, airtime }) => headroom >= 25 && airtime <= 1.05))
+  assert.equal(knockbackGravity, 1540)
 })
 
 test('anchor pulls to body contact and keeps a separate full hypnosis timer', () => {
@@ -491,7 +653,10 @@ test('anchor pulls to body contact and keeps a separate full hypnosis timer', ()
     advanceAnchorBinding(target, .11);
     JSON.stringify([arrival, almost, target.anchorBind, target.breakoutPending]);
   `, context)
-  assert.deepEqual(JSON.parse(result), [[63, 1, 0, 0, 0], [true, 0, 0], null, true])
+  const [arrival, almost, ended, recovery] = JSON.parse(result)
+  assert.ok(Math.abs(arrival[0] - 81.081) < 1e-9)
+  assert.deepEqual(arrival.slice(1), [1, 0, 0, 0])
+  assert.deepEqual([almost, ended, recovery], [[true, 0, 0], null, true])
 })
 
 test('rage charges from landed damage and increases impact damage within the series cap', () => {
@@ -519,18 +684,21 @@ test('rage charges from landed damage and increases impact damage within the ser
       applyHit({target:kat, source:other, move, face:-1});
       combatTime += .8;
     }
+    const partiallyCharged = kat.rageCharge;
+    applyHit({target:kat, source:other, move, face:-1});
     const charged = kat.rageCharge;
     abilityEffect(kat, {move:rageMove, ability:{name:'Rage'}, face:1});
     const duration = kat.rageUntil - combatTime;
     applyHit({target:other, source:kat, move:{damage:15, force:0, seriesDamageLimit:16}, face:1});
-    const capped = 125 - other.hp;
+    const capped = roundHealth(125 - other.hp);
     applyHit({target:kat, source:other, move, face:-1});
     const whileActive = kat.rageCharge;
     combatTime = kat.rageUntil;
     applyHit({target:other, source:kat, move:{damage:10, force:0}, face:1});
-    JSON.stringify([afterBlock, charged, Math.round(duration * 1000), capped, whileActive, 125 - capped - other.hp]);
+    JSON.stringify([afterBlock, partiallyCharged, charged, Math.round(duration * 1000), capped,
+      whileActive, roundHealth(125 - capped - other.hp)]);
   `, context)
-  assert.deepEqual(JSON.parse(result), [0, 34, 4000, 16, 0, 10])
+  assert.deepEqual(JSON.parse(result), [0, 30.6, 34, 4000, 14.4, 0, 9])
 })
 
 test('rage headbutt and its routes are available only while rage is active', () => {
@@ -589,14 +757,514 @@ test('a rage headbutt briefly disorients on hit and respects guards and the pres
   `, context)
   const standing = { vy: 0, downed: 0 }
   assert.deepEqual(JSON.parse(result), [
-    { hp: 113, stun: .21, state: 'lightDisorientation', breakout: false, ...standing },
+    { hp: 114.2, stun: .21, state: 'lightDisorientation', breakout: false, ...standing },
     { hp: 125, stun: .078, state: 'blockStun', breakout: false, ...standing },
-    { hp: 113, stun: .073, state: 'lightDisorientation', breakout: true, ...standing },
+    { hp: 114.2, stun: .073, state: 'lightDisorientation', breakout: true, ...standing },
     { hp: 125, stun: 0, state: null, breakout: false, ...standing },
   ])
 })
 
-test('rage starts quickly and its shout pushes only a close grounded rival without interrupting them', () => {
+test('the buffered spit uses the actual final button to charge, and releases at the cap', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 0;
+    const model = fighterRoster.find(fighter => fighter.id==='shushun');
+    const ability = model.abilities.find(({move}) => move.charge);
+    const make = held => ({model, face:1, y:floor, vy:0, cooldowns:new Map(),
+      buffer:[{ability,key:'lowKick'}],attackHeld:{lowKick:held}});
+    const tap = make(false);
+    startBufferedStrike(tap);
+    advanceStrike(tap, .01);
+    const hold = make(true);
+    startBufferedStrike(hold);
+    advanceStrike(hold, .25);
+    const waiting = !hold.strike.chargeReady;
+    advanceStrike(hold, .35);
+    JSON.stringify([tap.strike.move.damage,tap.strike.move.projectile,waiting,
+      hold.strike.chargeReady,hold.strike.move.damage,hold.strike.move.projectile]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [5, 268, true, true, 13, 745])
+})
+
+test('one re-launch is allowed before recovery protection prevents another juggle', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime=1,hitStop=0,shake=0;
+    const stageBounds={left:44,right:1056},effects=[];
+    const playSound=()=>{},playFighterReaction=()=>{};
+    const source={index:0,model:fighterRoster[0],x:950,face:1};
+    const target={index:1,model:fighterRoster[1],x:1056,y:floor,vy:0,hp:125,buffer:[],stun:0,escapeUntil:0,airRelaunches:0};
+    const move=source.model.moves.upper;
+    const hit=()=>applyHit({target,source,move,face:1,x:1010,y:floor-58,color:'#fff'});
+    hit();
+    const launched=target.vy<0;
+    target.y=floor-75;
+    target.vy=190;
+    combatTime+=.40;
+    hit();
+    const relaunch=[target.vy<0,target.airRelaunches,target.breakoutPending??false];
+    target.vy=230;
+    combatTime+=.40;
+    hit();
+    const stop=[target.vy,target.breakoutPending,target.stun];
+    const before=target.hp;
+    hit();
+    JSON.stringify([launched,relaunch,stop,before===target.hp]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [true,[true,1,false],[230,true,.073],true])
+})
+
+test('a quick reply keeps the exit window through startup and a slower reply is exposed', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1;
+    const fighter={model:fighterRoster[0],escapeUntil:1.32,face:1,index:0};
+    startStrike(fighter,{...fighter.model.moves.lowPunch,startup:.09});
+    const fast=fighter.escapeUntil;
+    fighter.escapeUntil=1.32;
+    startStrike(fighter,{...fighter.model.moves.highKick,startup:.28});
+    const slow=fighter.escapeUntil;
+    JSON.stringify([fast>1.09,fast<1.12,slow===1.16]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [true,true,true])
+})
+
+test('the follow-up spit resolves only against a grounded prone target', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const stageBounds={left:44,right:1056};
+    const arenaBounds={left:0,right:1100};
+    const effects=[],projectiles=[];
+    const source={model:fighterRoster[1],index:0,hp:125,x:470,y:floor,vy:0,face:1};
+    const target={hp:97,x:720,y:floor,vy:0,airX:0,knock:0,downed:.16};
+    JSON.stringify([true,false].map(prone => {
+      const strike={face:1,spitTarget:target};
+      target.downed=prone?.16:0;
+      launchSpitFollowUp(source,strike);
+      const shot=projectiles.pop();
+      const hits=[];
+      const waiting=flySpitFollowUp(shot,shot.landingTime-.02,hits);
+      const before=strike.spitPending && !hits.length;
+      const finished=!flySpitFollowUp(shot,.021,hits);
+      return [waiting,before,finished,strike.spitPending,hits[0]?.move.damage??0,hits[0]?.move.damageOnly??false];
+    }));
+  `, context)
+  assert.deepEqual(JSON.parse(result), [[true, true, true, false, 6, true], [true, true, true, false, 0, false]])
+})
+
+test('damage on a prone opponent produces floor reactions and cannot keep delaying recovery', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime=1;
+    const effects=[], playSound=()=>{}, playFighterReaction=()=>{};
+    const target={model:fighterRoster[0],hp:125,x:610,y:floor,vy:0,face:-1,index:1,escapeUntil:2};
+    const fighters=[{index:0},target];
+    setProne(target,.03);
+    applyHit({target,owner:0,move:{damage:5,hitsProne:true,visual:'swamp-spit'},face:1,x:610,y:floor-17});
+    const compressed=fighterFrame(target).pose;
+    const afterSpit=[target.hp,target.y,roundHealth(target.downed * 100),compressed,effects.length];
+    combatTime+=.12;
+    const twisted=fighterFrame(target).pose;
+    for(let i=0;i<8;i++) {
+      target.downed-=.02;
+      applyHit({target,owner:0,move:{damage:1,damageOnly:true},face:1,x:610,y:floor-17});
+    }
+    JSON.stringify([afterSpit,twisted,roundHealth(target.downed*100),target.proneExtensionLeft]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [[120.5, 422, 20, 'prone-compress', 1], 'prone-twist', 7, 0])
+})
+
+test('the swamp dive has two separate stomps, with an extra contact from high altitude', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1, effects=[];
+    let shake=0;
+    const arenaBounds={left:0,right:1100},stageBounds={left:44,right:1056};
+    const playSound=()=>{},playFighterReaction=()=>{};
+    const make = (model,index,x,y,face) => ({model,index,x,y,face,hp:125,vy:0,buffer:[],commands:[],escapeUntil:0});
+    JSON.stringify([80,180].map(height=>{
+    const source=make(fighterRoster[1],0,490,floor-height,1);
+    const target=make(fighterRoster[0],1,635,floor,-1);
+    const move={...source.model.abilities.find(entry=>entry.move.swampDive).move,diveImpact:swampDiveMotion(source).impact};
+    const strike={move};
+    source.strike=strike;
+    startSwampDive({source,target,face:1,move,strike,color:'#aabbcc'});
+    const initial=roundHealth(125-target.hp);
+    const beats=[];
+    let jumping=0,rebounded=false;
+    while(activeThrow){
+      const hp=target.hp;
+      advanceSwampDive(activeThrow,1/120);
+      if(source.throwFrame?.pose==='swamp-stomp')jumping++;
+      rebounded ||= source.throwFrame?.pose==='swamp-rebound';
+      if(hp!==target.hp)beats.push([roundHealth(hp-target.hp),target.throwFrame?.pose]);
+    }
+    return [beats,roundHealth(125-target.hp),initial,jumping>0,rebounded,target.downed>0];
+    }));
+  `, context)
+  const stomps = [[9, 'prone-compress'], [9.9, 'prone-compress']]
+  assert.deepEqual(JSON.parse(result), [[stomps, 18.9, 0, true, true, true], [stomps, 23.4, 4.5, true, true, true]])
+})
+
+test('ordinary wet children move and hit during a swamp dive without breaking the grab', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1,effects=[];
+    let shake=0;
+    const arenaBounds={left:0,right:1100},stageBounds={left:44,right:1056};
+    const playSound=()=>{},playFighterReaction=()=>{};
+    const source={model:fighterRoster[1],index:0,x:490,y:floor-80,face:1,hp:125,buffer:[],commands:[]};
+    const target={model:fighterRoster[0],index:1,x:635,y:floor,face:-1,hp:125,flash:.12,buffer:[],commands:[]};
+    const fighters=[source,target];
+    const child={type:'summon',owner:0,x:554,y:floor,life:2,wait:.44,face:1,gait:0,color:'#acd'};
+    const other={type:'summon',owner:1,x:850,y:floor,life:2,wait:.44,face:-1,gait:0};
+    let hazards=[child,other];
+    const move=source.model.abilities.find(entry=>entry.move.swampDive).move;
+    const strike=source.strike={move};
+    startSwampDive({source,target,face:1,move,strike,color:'#aabbcc'});
+    for(let i=0;i<60;i++) advanceGrapple(1/120);
+    const moved=child.x>554;
+    const flashesExpired=target.flash===0;
+    while(hazards.includes(child)&&activeThrow) advanceGrapple(1/120);
+    const midGrab=[Boolean(activeThrow),effects.some(effect=>effect.swampSplash),target.hp,child.x>554];
+    while(activeThrow) advanceGrapple(1/120);
+    JSON.stringify([moved,flashesExpired,midGrab,target.hp,target.downed,other.x,other.wait]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [true, true, [true, true, 113.3, true], 103.4, .43, 850, .44])
+})
+
+test('a bowling contact leaves the attack running, while the blast interrupts and disorients', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1, effects=[];
+    const stageBounds={left:44,right:1056};
+    let hitStop=0, shake=0;
+    const playSound=()=>{}, playFighterReaction=()=>{};
+    const target={hp:125,x:610,y:floor,vy:0,stun:0,index:1,buffer:[],strike:{move:{}},escapeUntil:0};
+    const source={index:0};
+    const fighters=[source,target];
+    const hit=move=>applyHit({target,move,owner:0,face:1,x:580,y:floor-25,color:'#fff'});
+    hit(serpentRollHit);
+    const roll=[target.hp,Boolean(target.strike),target.stun];
+    hit(serpentBlast);
+    const blast=[target.hp,target.strike,target.reaction.disoriented,target.knock,target.stun,target.reaction.length];
+    target.pressure={hits:2,time:combatTime};
+    hit(wetChildHit);
+    JSON.stringify([roll,blast,[target.reaction.disoriented,target.stun,target.pressure.hits]]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [[122.3, true, 0], [114.2, null, true, 550, .66, .66], [true, .66, 2]])
+})
+
+test('a clean serpent blast keeps its disorientation on the third hit and leaves the escape window pending', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1,effects=[],stageBounds={left:44,right:1056};
+    let hitStop=0,shake=0;
+    const playSound=()=>{},playFighterReaction=()=>{};
+    const hit=guard=>{
+      const target={hp:125,x:610,y:floor,vy:0,stun:0,index:1,buffer:[],face:-1,guard,
+        pressure:{hits:2,time:combatTime},escapeUntil:0};
+      applyHit({target,move:serpentBlast,face:1,x:580,y:floor-25,color:'#fff'});
+      return [target.hp,target.stun,target.reaction.disoriented,Boolean(target.breakoutPending)];
+    };
+    JSON.stringify([serpentBlastBounds(580),hit(false),hit(true)]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [
+    {left:452, right:708, top:326, bottom:425}, [116.9, .66, true, true], [125, .078, false, false]
+  ])
+})
+
+test('a wet summon stops a pending combo link on the same step and leaves an escape window', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1,effects=[],stageBounds={left:44,right:1056};
+    let hitStop=0;
+    const playSound=()=>{},playFighterReaction=()=>{};
+    const make=(index,face)=>({hp:125,x:500+index*136,y:floor,vy:0,stun:0,index,face,buffer:[],commands:[],escapeUntil:0});
+    const caster=make(0,1), enemy=make(1,-1), fighters=[caster,enemy];
+    const link={depth:3,routes:[],comboTarget:caster,dealt:8,connected:true};
+    enemy.strike=link;
+    enemy.buffer=[{comboOnly:true}];
+    const child={target:enemy,move:summonHit,owner:0,face:1,x:620,y:floor-25,color:'#fff'};
+    resolveCombatHits([{target:caster,move:{damage:15,level:'mid'},source:enemy,strike:link,face:-1,x:520,y:floor-65},child]);
+    const stopped=[caster.hp,caster.breakoutPending,enemy.hp,enemy.stun,enemy.strike,enemy.buffer.length];
+    enemy.guard=enemy.crouch=true;
+    enemy.strike=link;
+    resolveCombatHits([child]);
+    JSON.stringify([stopped,[enemy.hp,enemy.strike===link]]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [[125, true, 122.3, .12, null, 0], [122.3, true]])
+})
+
+test('a dissolved fighter has no hurtbox and returns after the last splash without overlapping at a wall', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1, effects=[];
+    const stageBounds={left:44,right:1056};
+    const playSound=()=>{};
+    const ritual={remaining:2};
+    const caster={model:fighterRoster[1], index:0, hp:125, x:560, y:floor, vy:0, face:1, wetRitual:ritual};
+    const rival={model:fighterRoster[0], index:1, hp:125, x:1045, y:floor, vy:0, face:-1};
+    const fighters=[caster,rival];
+    let hazards=[{type:'wetChild',owner:0,x:1014,y:floor,life:.01,ritual},
+      {type:'wetChild',owner:0,x:1054,y:floor,life:.03,wait:.2,ritual}];
+    const hidden=fighterFrame(caster)===null&&!hurtboxInBand(caster,530,600,floor-180,floor+5);
+    flyHazards(.02,[]);
+    const first=[ritual.remaining,ritual.lastX,Boolean(caster.wetRitual)];
+    flyHazards(.02,[]);
+    const last=[ritual.remaining,ritual.lastX,hazards.length];
+    returnFromWetRitual(caster,rival);
+    const gap=standingBodyGap(caster,rival);
+    const clear=Math.abs(rival.x-caster.x-gap)<.001;
+    JSON.stringify([hidden,first,last,[clear,caster.face,caster.wetRitual,caster.wetReturnAt]]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [true, [1, 1014, true], [0, 1054, 0], [true, 1, null, 1]])
+})
+
+test('the wet anchor tracks the cast spot and only fast movement escapes its grab', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime, fighters, hazards;
+    const arenaBounds={left:0,right:1420},stageBounds={left:44,right:1376},effects=[];
+    const playSound=()=>{},showLines=()=>{};
+    const shushun=fighterRoster.find(fighter=>fighter.id==='shushun');
+    const tanya=fighterRoster.find(fighter=>fighter.id==='tanya');
+    const make=(model,index,x,face)=>({model,index,x,y:floor,face,hp:125,vy:0,airX:0,airTime:0,
+      flash:0,stun:0,downed:0,landing:0,knock:0,stride:0,stamina:200,staminaRegenAt:0,
+      cooldowns:new Map(),buffer:[],commands:[]});
+    const idle={direction:0,commands:[]};
+    const step=1/120;
+    function run(action, mirror=false) {
+      combatTime=0;
+      hazards=[];
+      const face=mirror?-1:1;
+      const source=make(shushun,0,mirror?1120:300,face);
+      const target=make(tanya,1,mirror?520:900,-face);
+      fighters=[source,target];
+      const origin=target.x;
+      const keys=['down','back','lowKick'].map(key=>({key}));
+      recordCombatInput(source,{...idle,commands:keys});
+      startBufferedStrike(source,target);
+      const strike=source.strike;
+      let entry;
+      for (let frame=0;frame<180;frame++) {
+        combatTime+=step;
+        const input={...idle,block:action==='block',run:action==='run',jump:frame===0 && action.startsWith('jump'),
+          direction:action==='walk' || action==='jumpAcross' ? face : action==='run' ? -face : 0};
+        recordCombatInput(target,input);
+        moveFighter(target,source,input,step);
+        advanceStrike(source,step);
+        strikeHit(source,target);
+        if (hazards.length && entry===undefined) entry=hazards[0].start;
+        flyHazards(step,[]);
+        if (!wetAnklesHeld(target)) continue;
+        const heldAt=combatTime;
+        const guarded=target.guard;
+        while (target.landing>0) {
+          combatTime+=step;
+          moveFighter(target,source,idle,step);
+        }
+        const position=target.x;
+        const runAndJump={...idle,direction:-face,run:true,jump:true};
+        recordCombatInput(target,runAndJump);
+        moveFighter(target,source,runAndJump,step);
+        const slowed=Math.abs(position-target.x)/(step*target.model.speed);
+        const movementBlocked=!target.running && !target.takeoff && !target.jumping && !target.jumpUntil;
+        recordCombatInput(target,{...idle,commands:[{key:'highPunch'}]});
+        moveFighter(target,source,idle,step);
+        const attackWorks=target.strike?.key==='highPunch';
+        combatTime=target.wetAnkleUntil;
+        flyHazards(step,[]);
+        return {held:true,guarded,entry,health:target.hp,stun:target.stun,walked:Math.abs(position-origin)>=120,
+          slowed:Math.round(slowed*100),movementBlocked,attackWorks,duration:Math.round((combatTime-heldAt)*100),
+          removed:!hazards.length&&!target.wetAnchorMark};
+      }
+      return {held:false,entry,health:target.hp,cleared:!target.wetAnchorMark,escaped:Math.abs(target.x-origin)>=120,
+        cooldown:source.cooldowns.get(strike.ability)};
+    }
+    function threshold(to, origin=900) {
+      const aim={origin,fastOffset:0};
+      trackWetAnchorEscape(aim,origin,to);
+      return aim.escaped;
+    }
+    JSON.stringify([run('block'),run('walk'),run('run'),run('jumpAcross',true),run('jumpVertical'),
+      threshold(1019),threshold(1020),threshold(1420,1300)]);
+  `, context)
+  const caught = { held: true, entry: 1492, health: 125, stun: 0, slowed: 10,
+    movementBlocked: true, attackWorks: true, duration: 220, removed: true }
+  const escaped = { held: false, health: 125, cleared: true, escaped: true, cooldown: 7 }
+  assert.deepEqual(JSON.parse(result), [
+    { ...caught, guarded: true, walked: false }, { ...caught, guarded: false, walked: true },
+    { ...escaped, entry: 1492 }, { ...escaped, entry: -72 }, { ...caught, guarded: false, walked: false },
+    false, true, false,
+  ])
+})
+
+test('only Tanya uses katana moves and Katyukha finishes her new rage combo with threads', () => {
+  const context = loadRoster()
+  const result = runInContext(`
+    JSON.stringify(fighterRoster.map(model => {
+      const rage = model.abilities.find(({move}) => move.spawn === 'rage')?.move;
+      const finishes = [...model.combos, ...(rage?.combos ?? [])].map(combo => combo.finish);
+      return {
+        id:model.id, katana:[
+          ...model.abilities.map(ability => ability.move), ...finishes
+        ].filter(move => move.pose?.startsWith('katana-')).map(move => move.pose),
+        threadTrip:finishes.some(move => move.pose === 'anchor' && move.visual === 'thread-trip' && move.knockdown)
+      };
+    }));
+  `, context)
+  for (const { id, katana, threadTrip } of JSON.parse(result)) {
+    assert.deepEqual(katana, id === 'tanya' ? ['katana-throw', 'katana-slash'] : [])
+    assert.equal(threadTrip, id === 'katyukha')
+  }
+})
+
+test('Tanya’s katana leaves the release hand and travels level to either edge after one contact', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const arenaBounds = { left:-1840, right:2940 };
+    const effects = [];
+    const inArena = x => x >= arenaBounds.left && x <= arenaBounds.right;
+    const playSound = () => {};
+    const showLines = () => {};
+    const model = fighterRoster.find(fighter => fighter.id === 'tanya');
+    const ability = model.abilities.find(ability => ability.move.projectileToEdge);
+    const { move } = ability;
+    let projectiles;
+    const target = { crouch:false };
+    const fighters = [null, target];
+    hurtboxInBand = () => ({x:0,y:0});
+    const outcomes = [1,-1].map(face => {
+      projectiles = [];
+      const fighter = {index:0, model, x:550, y:floor, vy:0, hp:125, face, airTime:0};
+      const hits = [];
+      const strike = fighter.strike = {move,face,ability,elapsed:move.startup-.001};
+      const view = fighterFrame(fighter);
+      const blade = heldKatana(view);
+      const hand = katanaReleasePoint(fighter);
+      strike.elapsed = move.startup;
+      abilityEffect(fighter,strike,target);
+      const [shot] = projectiles;
+      const fromHand = shot.x === hand.x && shot.y === hand.y &&
+        Math.abs(shot.x - (view.x + blade.x * face)) < 1e-8 && Math.abs(shot.y - (view.y + blade.y)) < 1e-8;
+      const released = heldKatana(fighterFrame(fighter)) === null;
+      flyProjectiles(1/120,hits);
+      const continued = projectiles.length === 1;
+      let level = shot.y === shot.releaseY;
+      for (let frame=0; frame<900 && projectiles.length; frame++) {
+        flyProjectiles(1/120,hits);
+        level &&= shot.y === shot.releaseY;
+      }
+      return { fromHand, released, continued, hits:hits.length, x:shot.x, level, ended:projectiles.length === 0 };
+    });
+    JSON.stringify(outcomes);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [2940, -1840].map(x => ({
+    fromHand: true, released: true, continued: true, hits: 1, x, level: true, ended: true,
+  })))
+})
+
+test('Tanya exposes the blade during the draw and keeps the finish angle during cut recovery', () => {
+  const context = loadCombat()
+  for (const asset of ['weapon', 'scabbard']) {
+    assert.ok(existsSync(new URL('assets/tanya-katana-' + asset + '.webp', gameRoot)))
+  }
+  const result = runInContext(`
+    const model = fighterRoster.find(fighter => fighter.id === 'tanya');
+    const slash = model.combos.find(combo => combo.finish.pose === 'katana-slash');
+    const move = {...model.moves.highKick, ...slash.finish, startup:.165};
+    const fighter = {index:0, model, x:550.2, y:floor, vy:0, hp:125, face:1, airTime:0};
+    const bladeAt = (attack, time) => {
+      fighter.strike = {move:attack, face:1, elapsed:time};
+      return heldKatana(fighterFrame(fighter));
+    };
+    const throwing = model.abilities.find(ability => ability.move.projectileToEdge).move;
+    const [grip, draw, windup, release] = [.1, .40, .65, .999].map(t=>bladeAt(throwing, throwing.startup*t));
+    const angles = Array.from({length:11}, (_, index) => bladeAt(move, move.startup + move.active * index / 10).angle);
+    const recoveryAt = part => bladeAt(move, move.startup + move.active + move.recovery * part);
+    JSON.stringify({draw:grip.exposed===0 && draw.exposed>0 && draw.exposed<1 && windup.exposed===1,
+      release:Math.abs(release.angle)<.01 && bladeAt(throwing, throwing.startup)===null,
+      swing:angles.every((angle,index)=>!index || angle>=angles[index-1]) && angles.at(-1)-angles[0]>.5,
+      settles:recoveryAt(.05).angle===recoveryAt(.70).angle && recoveryAt(.70).angle<.1,
+      stows:recoveryAt(.9).exposed===0});
+  `, context)
+  assert.deepEqual(JSON.parse(result), {draw:true, release:true, swing:true, settles:true, stows:true})
+})
+
+test('one dive command starts a vault on the floor and a stronger dive at the jump apex', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 10;
+    const model = fighterRoster.find(fighter => fighter.id === 'shushun');
+    const playSound=()=>{};
+    const ability = model.abilities.find(({move}) => move.swampDive);
+    JSON.stringify([0,179].map(height=>{
+      const fighter = { index:0, model, face:1, y:floor-height, vy:0, jumping:height>0, buffer:[], commands:[], cooldowns:new Map() };
+      recordCombatInput(fighter, {commands:ability.input.map(key => ({key}))});
+      startBufferedStrike(fighter);
+      return [fighter.strike?.ability === ability && fighter.airSpent && fighter.jumping,
+        fighter.strike?.move.diveImpact,Math.sign(fighter.vy)];
+    }));
+  `, context)
+  assert.deepEqual(JSON.parse(result), [[true,0,-1], [true,5,1]])
+})
+
+test('resizing clamps the drop anchors, including the prone target and the last grip', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const arenaBounds = {left:0, right:1100};
+    const stageBounds = {left:44, right:1056};
+    const target = {model:fighterRoster[0]};
+    const room = proneHalfWidth(target.model) + 10;
+    const checks = [-1,1].map(face => {
+      const edge = face > 0 ? 1056 : 44;
+      const excess = face * 1046;
+      activeThrow = {hit:{target}, swampDive:true, sourceX:edge+excess-face*120,
+        targetX:edge+excess, restX:edge+excess-face*12, lastGripX:edge+excess-face*68};
+      resizeGrapple(-excess);
+      const grab = activeThrow;
+      return {source:grab.sourceX===edge-face*120, target:grab.targetX===edge,
+        grip:grab.lastGripX===edge-face*68, rest:grab.restX>=room && grab.restX<=1100-room};
+    });
+    JSON.stringify(checks);
+  `, context)
+  assert.deepEqual(JSON.parse(result), Array.from({length:2}, () => ({source:true, target:true, grip:true, rest:true})))
+})
+
+test('the bot predicts the engine’s close reach and ignores a katana after its first contact', () => {
+  const context = loadCombat()
+  const adapter = new URL('../games/meh-na-meh/bots/browser-adapter.js', import.meta.url)
+  runInContext(`const balanceStep = 1/60;\n${readFileSync(adapter, 'utf8')}`, context)
+  const result = runInContext(`
+    const combatTime = 0;
+    const stageBounds = {left:44, right:1056};
+    const hazards = [];
+    const model = fighterRoster[0];
+    const idle = {model, y:floor, vy:0, knock:0, airX:0, takeoff:0, backstep:0, downed:0,
+      airTime:0, landing:0, stride:0, walking:false};
+    const actor = {...idle, index:0, x:350, face:1};
+    const rival = {...idle, index:1, x:520, face:-1};
+    const move = model.moves.lowPunch;
+    const strike = {move, face:1, elapsed:0};
+    groundSilhouetteGap = () => 170;
+    hurtbox = body => ({left:body.x-80, solidLeft:body.x-22, right:body.x+22, top:floor-220, bottom:floor});
+    hurtboxContact = (mask, attack) => mask.solidLeft<=attack.right && mask.right>=attack.left &&
+      mask.top<=attack.bottom && mask.bottom>=attack.top ? {x:mask.solidLeft,y:attack.top} : null;
+    const raw = Boolean(hurtboxContact(hurtbox(rival),meleeHitbox(actor,strike)));
+    const predicted = botContactTime(actor,strike,botTargetForecast(rival,false)) !== null;
+    const katana = fighterRoster.find(profile => profile.id==='tanya').abilities.find(({move})=>move.projectileToEdge).move;
+    const shot = {owner:0,x:360,y:floor-179,face:1,end:1100,move:katana};
+    const projectiles = [shot];
+    const live = botThreats(rival,actor)?.token === shot;
+    shot.touched = true;
+    const spent = botThreats(rival,actor);
+    JSON.stringify({raw,predicted,live,spent});
+  `, context)
+  assert.deepEqual(JSON.parse(result), {raw:false, predicted:true, live:true, spent:null})
+})
+
+test('rage shout disorients across the arena and only damages or pushes near the caster', () => {
   const context = loadCombat()
   const result = runInContext(`
     let combatTime = 10;
@@ -619,7 +1287,8 @@ test('rage starts quickly and its shout pushes only a close grounded rival witho
       const ongoing = { elapsed: .04 };
       const pressure = { hits: 2, time: combatTime };
       const target = { index: 1, model: shushun, x: kat.x + offset, y, vy: y === floor ? 0 : -20,
-        face: -1, hp, knock: 0, stun: 0, downed: 0, guard: true, strike: ongoing, pressure };
+        face: -1, hp, knock: 0, stun: 0, downed: 0, guard: true, strike: ongoing, pressure,
+        buffer: [], commands: [] };
       battleTelemetry.beginRound(1, [kat, target], {}, true, canvas.width);
       startStrike(kat, move, { ability });
       advanceStrike(kat, move.startup - .001);
@@ -631,7 +1300,8 @@ test('rage starts quickly and its shout pushes only a close grounded rival witho
       const stats = battleTelemetry.round.sides[0].attacks['ability:back+down+highPunch'];
       battleTelemetry.finishRound([kat, target], 'test');
       return { early, rage: rageActive(kat), hp: target.hp, push: Math.round(target.knock / pushImpulsePerUnit), stun: target.stun, downed: target.downed,
-        canAttack: target.strike === ongoing && target.pressure === pressure, again, hitStop, damage: stats.damage,
+        interrupted: !target.strike && !target.guard && combatControlState(target) === 'lightDisorientation',
+        again, hitStop, damage: stats.damage,
         reconciled: battleTelemetry.snapshot([kat, target]).matches[0].rounds.at(-1).hpReconciled };
     }
 
@@ -643,25 +1313,26 @@ test('rage starts quickly and its shout pushes only a close grounded rival witho
       far: activateAt(range + 1),
       above: activateAt(70, floor - 32),
       lastHp: activateAt(70, floor, 1),
+      fractionalHp: activateAt(70, floor, .4),
       atWall: activateAt(range, floor, 125, stageBounds.right - range - 12)
     };
     canvas.width = 1920;
     stageBounds.right = 1876;
-    cases.wide = activateAt(range, floor, 125, 700);
+    cases.wide = activateAt(1770, floor, 125, 60);
     JSON.stringify(cases);
   `, context)
-  const { startup, near, behind, far, above, lastHp, atWall, wide } = JSON.parse(result)
+  const { startup, near, behind, far, above, lastHp, fractionalHp, atWall, wide } = JSON.parse(result)
   assert.ok(startup < .1)
   const state = {
-    early: false, rage: true, hp: 124, push: 300, stun: 0, downed: 0,
-    canAttack: true, again: false, hitStop: 0, damage: 1, reconciled: true,
+    early: false, rage: true, hp: 124.1, push: 300, stun: .35, downed: 0,
+    interrupted: true, again: false, hitStop: 0, damage: .9, reconciled: true,
   }
   assert.deepEqual(near, state)
   assert.deepEqual(behind, { ...state, push: -300 })
-  for (const miss of [far, above]) assert.deepEqual(miss, { ...state, hp: 125, push: 0, damage: 0 })
+  for (const distant of [far, above, wide]) assert.deepEqual(distant, { ...state, hp: 125, push: 0, damage: 0 })
   assert.deepEqual(lastHp, { ...state, hp: 1, damage: 0 })
+  assert.deepEqual(fractionalHp, { ...state, hp: .4, damage: 0 })
   assert.deepEqual(atWall, { ...state, push: 12 })
-  assert.deepEqual(wide, state)
 })
 
 test('rage changes Katyukha’s stance and attacks and uses a separate sprite for each headbutt phase', () => {

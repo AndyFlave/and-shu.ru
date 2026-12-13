@@ -9,12 +9,12 @@ const stageBounds = { left: arenaMargin, right: baseArenaWidth - arenaMargin };
 const floor = 422;
 const defaultRoundLength = 90;
 const roundTarget = 2;
-const maxHealth = 125;
+const defaultMaxHealth = 125;
 const openingDuration = 3.25;
 const finishWindow = 5.5;
 const rosterColumns = 3;
 const arenas = [
-  { id: 'kvartira', name: 'Квартира', music: 'assets/kvartirny-shum.wav', snow: false },
+  { id: 'kvartira', name: 'Квартира', music: 'assets/kvartirny-shum.wav', snow: false, healthBonuses: { katyukha: 15 } },
   { id: 'lesopunkt', name: 'Лесопункт', music: 'assets/lesopunkt-boy.wav', snow: true },
   { id: 'u-reno', name: 'У Renault', music: 'assets/holodnyy-motor.wav', snow: true },
   { id: 'zimniy-dvor', name: 'Зимний двор', music: 'assets/dvorovaya-pogonya.wav', snow: true }
@@ -151,7 +151,6 @@ let roundFade = null;
 let fightCue = 0;
 let hitStop = 0;
 let lineTime = 0;
-let shake = 0;
 let combatTime = 0;
 let lastFrame = 0;
 let lastHud = '';
@@ -183,24 +182,49 @@ function resizeArena({ width, height }) {
   const [first, second] = fighters;
   const shift = clamp(0, stageBounds.left - Math.min(first.x, second.x),
     stageBounds.right - Math.max(first.x, second.x));
+  const reposition = x => clamp(x + shift, stageBounds.left, stageBounds.right);
   for (const fighter of fighters) {
-    fighter.x = clamp(fighter.x + shift, stageBounds.left, stageBounds.right);
+    fighter.x = reposition(fighter.x);
+    if (fighter.strike?.wetAnchorAim) fighter.strike.wetAnchorAim.origin = reposition(fighter.strike.wetAnchorAim.origin);
+    if (fighter.strike?.portalX !== undefined) fighter.strike.portalX = reposition(fighter.strike.portalX);
+  }
+  for (const hazard of hazards) {
+    if (hazard.type === 'portal') hazard.x = reposition(hazard.x);
+    if (hazard.type !== 'wetAnchor' || hazard.holding) continue;
+    hazard.aim.origin = reposition(hazard.aim.origin);
+    if (hazard.age >= wetAnchorArrival) {
+      hazard.x = reposition(hazard.x);
+      continue;
+    }
+    const side = hazard.aim.side;
+    hazard.start = (side < 0 ? arenaBounds.left : arenaBounds.right) + side * wetAnchorEntryOffset;
+    hazard.x = hazard.aim.origin + (hazard.start - hazard.aim.origin) * (1 - hazard.age / wetAnchorArrival);
+  }
+  resizeGrapple(shift);
+  for (const shot of projectiles) {
+    if (shot.move.projectileToEdge) shot.end = shot.face > 0 ? arenaBounds.right : arenaBounds.left;
   }
 }
 
 function resetArena() {
-  fighters = lineup.map((slot, index) => ({
-    model: fighterRoster[slot], index, hp: maxHealth, x: baseArenaWidth * (index ? .72 : .28), y: floor, face: index ? -1 : 1,
-    invulnerable: roundRules.invulnerable,
-    vy: 0, airX: 0, airTime: 0, airSpent: false, roll: 0, jumpUntil: 0, jumpDirection: 0,
-    takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
-    knock: 0, stun: 0, flash: 0, stride: 0,
-    crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
-    stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
-    rageMove: fighterRoster[slot].abilities.find(ability => ability.move.spawn === 'rage')?.move,
-    rageCharge: 0, rageUntil: 0, anchorBind: null,
-    backstepUntil: 0, backstep: 0, throwUntil: 0, escapeUntil: 0, breakoutPending: false, pressure: null
-  }));
+  fighters = lineup.map((slot, index) => {
+    const model = fighterRoster[slot];
+    const arenaHealthBonus = arenas[arenaSlot].healthBonuses?.[model.id] ?? 0;
+    const maxHealth = (model.maxHealth ?? defaultMaxHealth) + arenaHealthBonus;
+    return {
+      model, index, hp: maxHealth, maxHealth, arenaHealthBonus,
+      x: baseArenaWidth * (index ? .72 : .28), y: floor, face: index ? -1 : 1,
+      invulnerable: roundRules.invulnerable,
+      vy: 0, airX: 0, airTime: 0, airSpent: false, roll: 0, jumpUntil: 0, jumpDirection: 0,
+      takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
+      knock: 0, stun: 0, flash: 0, stride: 0,
+      crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
+      stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
+      rageMove: model.abilities.find(ability => ability.move.spawn === 'rage')?.move,
+      rageCharge: 0, rageUntil: 0, anchorBind: null, swampPoison: null, wetAnchorMark: null, wetAnkleUntil: 0,
+      backstepUntil: 0, backstep: 0, throwUntil: 0, escapeUntil: 0, breakoutPending: false, pressure: null
+    };
+  });
   projectiles = [];
   hazards = [];
   effects = [];
@@ -210,7 +234,6 @@ function resetArena() {
   hitStop = 0;
   fightCue = 0;
   lineTime = 0;
-  shake = 0;
   view.lines.hidden = true;
   lastHud = '';
   updateHud();
@@ -218,16 +241,20 @@ function resetArena() {
 
 function fighterPerk(fighter) {
   if (fighter.anchorBind) return fighter.anchorBind.pull > 0 ? 'Пойман нитями' : 'Гипноз';
+  if (wetAnklesHeld(fighter)) return 'Ноги схвачены';
+  if (fighter.model.reviveHealth) return revived[fighter.index] ? 'Артефакт использован' :
+    'Артефакт · +' + fighter.model.reviveHealth + ' HP';
   if (!fighter.rageMove) return '';
   if (rageActive(fighter)) return 'Ярость · ' + (fighter.rageUntil - combatTime).toFixed(1).replace('.', ',') +
     ' с · ' + (fighter.rageMove.headbutt ? 'блок → головой' : 'без блока');
   const { damageThreshold } = fighter.rageMove;
-  return fighter.rageCharge >= damageThreshold ? 'Ярость готова' : 'Ярость ' + fighter.rageCharge + ' / ' + damageThreshold;
+  return fighter.rageCharge >= damageThreshold ? 'Ярость готова' : 'Ярость ' + formatHealth(fighter.rageCharge) + ' / ' + damageThreshold;
 }
 
 function updateHud() {
   const timer = remaining === Infinity ? '∞' : Math.ceil(remaining);
-  const perks = fighters.map(fighterPerk);
+  const perks = fighters.map(fighter => [fighterPerk(fighter),
+    fighter.arenaHealthBonus ? 'Арена +' + fighter.arenaHealthBonus + ' HP' : ''].filter(Boolean).join(' · '));
   const snapshot = [timer, roundNumber, ...wins, ...fighters.flatMap((fighter, index) => [
     fighter.hp, fighter.invulnerable, Math.round(fighter.stamina), fighter.exhausted, fighter.guard ? (fighter.crouch ? 2 : 1) : 0, perks[index]
   ])].join(' ');
@@ -239,12 +266,14 @@ function updateHud() {
   view.round.textContent = 'Раунд ' + roundNumber;
   for (const [index, fighter] of fighters.entries()) {
     view.names[index].textContent = fighter.model.name;
+    const { maxHealth } = fighter;
     const hp = fighter.invulnerable ? maxHealth : fighter.hp;
     view.life[index].style.setProperty('--life', hp / maxHealth);
+    view.life[index].setAttribute('aria-valuemax', maxHealth);
     view.life[index].setAttribute('aria-valuenow', hp);
     if (fighter.invulnerable) view.life[index].setAttribute('aria-valuetext', 'Бесконечное здоровье');
     else view.life[index].removeAttribute('aria-valuetext');
-    view.hp[index].textContent = fighter.invulnerable ? '∞ HP' : hp + ' / ' + maxHealth;
+    view.hp[index].textContent = fighter.invulnerable ? '∞ HP' : formatHealth(hp) + ' / ' + maxHealth;
     view.stamina[index].style.setProperty('--stamina', fighter.stamina / mobilityMax);
     view.stamina[index].setAttribute('aria-valuenow', Math.round(fighter.stamina));
     view.stamina[index].toggleAttribute('data-exhausted', fighter.exhausted);
@@ -253,7 +282,7 @@ function updateHud() {
     view.guarding[index].textContent = fighter.crouch ? 'Нижний блок' : 'Блок';
     view.perks[index].hidden = !perks[index];
     view.perks[index].textContent = perks[index];
-    view.perks[index].classList.toggle('empowered', rageActive(fighter) || Boolean(fighter.anchorBind));
+    view.perks[index].classList.toggle('empowered', rageActive(fighter) || Boolean(fighter.anchorBind) || wetAnklesHeld(fighter));
     view.wins[index].setAttribute('aria-label', 'Побед в раундах: ' + wins[index]);
     Array.from(view.wins[index].children).forEach((pip, slot) => pip.classList.toggle('won', slot < wins[index]));
   }
@@ -327,14 +356,19 @@ function endRound() {
   if (winner) wins[winner.index]++;
   const champion = winner && wins[winner.index] === roundTarget;
   for (const fighter of fighters) {
+    if (fighter.wetRitual) returnFromWetRitual(fighter, fighters[1 - fighter.index]);
+    fighter.wetReturnAt = undefined;
     if (fighter.strike) battleTelemetry.finishSeries(fighter.strike, fighter.index);
     fighter.strike = null;
     fighter.anchorBind = null;
+    fighter.wetAnchorMark = null;
+    fighter.wetAnkleUntil = 0;
     fighter.rageUntil = 0;
     fighter.guard = false;
     fighter.walking = false;
     if (fighter.reaction?.disoriented) fighter.reaction.disoriented = false;
   }
+  hazards = hazards.filter(hazard => hazard.type !== 'wetChild' && hazard.type !== 'wetAnchor');
   battleTelemetry.finishRound(fighters, remaining ? 'knockout' : 'timeout', winner?.index ?? null);
   if (champion) battleTelemetry.finishMatch('completed', winner.index);
   updateHud();
@@ -350,7 +384,8 @@ function showRoundResult(winner, champion, cause) {
   const summary = wins.join(' : ');
   const landingTime = Math.max(...fighters.map(fighter => {
     if (grounded(fighter)) return 0;
-    return (Math.sqrt(fighter.vy ** 2 + 2 * gravity * Math.max(0, floor - fighter.y)) - fighter.vy) / gravity;
+    const acceleration = gravityFor(fighter);
+    return (Math.sqrt(fighter.vy ** 2 + 2 * acceleration * Math.max(0, floor - fighter.y)) - fighter.vy) / acceleration;
   }));
   view.veil.hidden = true;
   showCue(cause);
@@ -483,7 +518,6 @@ function advanceRoundFlow(dt) {
       fighter.flash = Math.max(0, fighter.flash - dt);
     }
     effects = effects.filter(effect => (effect.life -= dt) > 0);
-    shake = Math.max(0, shake - dt * 32);
     if (roundResult.elapsed >= roundResult.settle) {
       const final = screen === 'match';
       const heading = finale?.executing ? 'Фаталити · ' + finale.script.name : 'Матч окончен';
@@ -1009,9 +1043,9 @@ function renderCombatMetrics(stamp) {
     const { buffer } = fighters[index];
     const seconds = value => value.toFixed(2).replace('.', ',') + ' с';
     const lines = {
-      damage: 'Урон ' + damage + ' · попадания ' + hits + ' · в блок ' + blocks,
-      action: lastAttack && lastAttack.label + ' · ' + lastAttack.damage,
-      combo: lastCombo && lastCombo.label + ' · ' + lastCombo.hits + ' поп. · ' + lastCombo.damage + ' урона · ' + lastCombo.energy + ' энергии',
+      damage: 'Урон ' + formatHealth(damage) + ' · попадания ' + hits + ' · в блок ' + blocks,
+      action: lastAttack && lastAttack.label + ' · ' + formatHealth(lastAttack.damage),
+      combo: lastCombo && lastCombo.label + ' · ' + lastCombo.hits + ' поп. · ' + formatHealth(lastCombo.damage) + ' урона · ' + lastCombo.energy + ' энергии',
       control: 'Под контролем ' + seconds(control.totalSeconds) + ' · максимум ' + seconds(control.longestSeconds),
       input: 'Буфер ' + buffer.length + (buffer.length ? ' · ' + seconds(Math.max(0, buffer[0].expires - combatTime)) : '') +
         ' · заменено ' + input.replaced + ' · истекло ' + input.expired + ' · сброшено ' + input.discarded
@@ -1138,14 +1172,16 @@ function inputFor(fighter, pad) {
   if (pad.directionTap('left')) commands.push({ key: forward === 'left' ? 'forward' : 'back' });
   if (pad.directionTap('right')) commands.push({ key: forward === 'right' ? 'forward' : 'back' });
   if (pad.directionTap('up')) commands.push({ key: 'up' });
+  const attackHeld = {};
   for (const { id, pad: button } of attackButtons) {
+    attackHeld[id] = has(heldKeys, map[id]) || Boolean(pad.buttons[button]);
     if (pad.tap(button) && !commands.some(command => command.key === id)) commands.push({ key: id, down });
   }
   if (headbutt && pad.tap(xbox.rt) && !commands.some(command => command.key === 'headbutt')) {
     commands.push({ key: 'headbutt' });
   }
   return {
-    direction: Number(Boolean(right)) - Number(Boolean(left)), jump: jumping, down, commands,
+    direction: Number(Boolean(right)) - Number(Boolean(left)), jump: jumping, down, commands, attackHeld,
     block: has(heldKeys, map.block) || pad.buttons[xbox[padCombatButtons.block]],
     run: has(heldKeys, map.run) || pad.buttons[xbox[padCombatButtons.run]],
     backstep: has(tappedKeys, map.backstep) || pad.tap(xbox[padCombatButtons.backstep]),
@@ -1177,7 +1213,6 @@ function tick(dt, pads) {
   if (hitStop <= 0 && !activeThrow) combatTime += dt;
   for (const [index, fighter] of fighters.entries()) recordCombatInput(fighter, inputs[index]);
   effects = effects.filter(effect => (effect.life -= dt) > 0);
-  shake = Math.max(0, shake - dt * 35);
   if (hitStop > 0) {
     battleTelemetry.step(Math.min(dt, hitStop), fighters, true);
     hitStop -= dt;
@@ -1207,8 +1242,12 @@ function tick(dt, pads) {
     const hits = fighters.map((fighter, index) => strikeHit(fighter, fighters[1 - index])).filter(Boolean);
     flyProjectiles(step, hits);
     flyHazards(step, hits);
+    for (const fighter of fighters) advanceSwampPoison(fighter, hits);
     const strikes = battleTelemetry.round && hits.length ? fighters.map(fighter => fighter.strike) : null;
-    hits.forEach(applyHit);
+    resolveCombatHits(hits);
+    for (const [index, fighter] of fighters.entries()) {
+      if (fighter.wetRitual?.remaining === 0) returnFromWetRitual(fighter, fighters[1 - index]);
+    }
     for (const [index, strike] of strikes?.entries() ?? []) {
       if (strike && strike !== fighters[index].strike) battleTelemetry.finishSeries(strike, index);
     }
@@ -1238,6 +1277,10 @@ const soundProfiles = {
   serpent: [88, 189, .53, 'sawtooth', .07], serpentFire: [470, 72, .31, 'sawtooth', .14], dash: [172, 91, .095, 'triangle', .08],
   anchor: [475, 126, .26, 'triangle', .115], arthur: [236, 490, .21, 'sine', .11], verdict: [259, 103, .14, 'triangle', .13],
   rage: [86, 278, .34, 'sawtooth', .12],
+  katana: [745, 242, .19, 'triangle', .12],
+  swampSpit: [192, 510, .15, 'triangle', .12],
+  serpentBlast: [128, 42, .34, 'sawtooth', .12],
+  swampStomp: [94, 29, .20, 'sawtooth', .16],
   headbutt: [159, 54, .16, 'triangle', .17], arthurRage: [445, 174, .23, 'sawtooth', .075],
   catdash: [178, 80, .115, 'triangle', .089], catswipe: [657, 256, .12, 'triangle', .11],
   catleap: [361, 641, .17, 'sine', .095], catroll: [210, 77, .16, 'triangle', .12],
@@ -1349,7 +1392,7 @@ function frame(stamp) {
   const showBoxes = showCollisionBoxes && screen === 'fight';
   if (collisionLegend.hidden === showBoxes) collisionLegend.hidden = !showBoxes;
   renderCombatMetrics(stamp);
-  drawFight(context, canvas, floor, fighters, projectiles, hazards, effects, stamp / 1000, shake, arena.snow,
+  drawFight(context, canvas, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
     arenaScreens.has(screen) ? finale : null, showBoxes);
   requestAnimationFrame(frame);
 }

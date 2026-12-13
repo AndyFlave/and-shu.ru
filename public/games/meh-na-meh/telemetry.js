@@ -1,7 +1,7 @@
 'use strict';
 
 const combatReportVersion = 1;
-const combatRevision = '2026-12-13-lyokha-walk-body-punch';
+const combatRevision = '2026-12-13-combat-release';
 const maxRecordedMatches = 40;
 const maxRoundContacts = 1000;
 const combatAttackLabels = {
@@ -10,6 +10,14 @@ const combatAttackLabels = {
   crouchKick: 'Подсечка с приседа', trip: 'Подножка', throw: 'Бросок', headbutt: 'Удар головой', airPunch: 'Удар рукой в прыжке',
   airKick: 'Удар ногой в прыжке', flipPunch: 'Удар рукой в сальто', flipKick: 'Удар ногой в сальто'
 };
+
+function roundHealth(value) {
+  return Math.round(value * 10) / 10;
+}
+
+function formatHealth(value) {
+  return String(value).replace('.', ',');
+}
 
 function combatMetricsFor(fighter) {
   return {
@@ -24,8 +32,8 @@ function combatMetricsFor(fighter) {
 }
 
 function addCombatDamage(stats, contact) {
-  stats.damage += contact.damage;
-  stats.hpRemoved += contact.hpRemoved;
+  stats.damage = roundHealth(stats.damage + contact.damage);
+  stats.hpRemoved = roundHealth(stats.hpRemoved + contact.hpRemoved);
   if (contact.outcome === 'hit') stats.hits++;
   if (contact.outcome === 'block') stats.blocks++;
 }
@@ -34,7 +42,9 @@ function combatControlState(fighter) {
   if (fighter.throwFrame?.held) return 'throw';
   if (fighter.anchorBind) return fighter.anchorBind.pull > 0 ? 'anchorPull' : 'hypnosis';
   if (fighter.downed) return 'downed';
-  if (fighter.stun && fighter.reaction?.disoriented) return 'lightDisorientation';
+  if (fighter.stun && fighter.reaction?.disoriented) {
+    return fighter.reaction.strongDisorientation ? 'strongDisorientation' : 'lightDisorientation';
+  }
   if (fighter.stun) return fighter.guardStun ? 'blockStun' : 'hitStun';
   if (fighter.y < floor && !fighter.jumping) return 'launched';
   return null;
@@ -145,7 +155,7 @@ const battleTelemetry = {
   },
   finishSeries(strike, player) {
     const series = strike.seriesMetrics;
-    if (!this.round || series?.round !== this.round || series.reported) return;
+    if (!this.round || series?.round !== this.round || series.reported || strike.spitPending) return;
     series.reported = true;
     const route = strike.completedRoute;
     const key = route ? route.input.join('+') : 'partial:' + strike.seriesPrefix.join('+');
@@ -155,8 +165,8 @@ const battleTelemetry = {
     entry.attempts++;
     if (route && strike.connected) entry.completed++;
     entry.hits += series.hits;
-    entry.damage += series.damage;
-    entry.hpRemoved += series.hpRemoved;
+    entry.damage = roundHealth(entry.damage + series.damage);
+    entry.hpRemoved = roundHealth(entry.hpRemoved + series.hpRemoved);
     entry.maxDamage = Math.max(entry.maxDamage, series.damage);
     entry.energy += series.energy;
   },
@@ -165,13 +175,13 @@ const battleTelemetry = {
     const slot = 1 - target.index;
     const stats = this.round.sides[slot];
     const received = this.round.sides[target.index];
-    const hpRemoved = before - hpAfterDamage;
-    const healed = target.hp - hpAfterDamage;
+    const hpRemoved = roundHealth(before - hpAfterDamage);
+    const healed = roundHealth(target.hp - hpAfterDamage);
     const contact = { time: this.round.elapsedSeconds, source: slot, target: target.index, attack: null, attempt: null,
       outcome, damage, hpRemoved, before, after: target.hp, healed, face,
       depth: strike?.depth ?? 1, targetX: target.x };
-    received.hpLost += hpRemoved;
-    received.healed += healed;
+    received.hpLost = roundHealth(received.hpLost + hpRemoved);
+    received.healed = roundHealth(received.healed + healed);
     if (outcome === 'evade') received.evades++;
     if (outcome === 'escape') received.escapes++;
     addCombatDamage(stats, contact);
@@ -187,14 +197,14 @@ const battleTelemetry = {
         attempt.block = true;
         attempt.entry.blockedAttempts++;
       }
-      attempt.damage += damage;
-      attempt.hpRemoved += hpRemoved;
+      attempt.damage = roundHealth(attempt.damage + damage);
+      attempt.hpRemoved = roundHealth(attempt.hpRemoved + hpRemoved);
       stats.lastAttack = { key: attempt.key, label: attempt.entry.label, damage: attempt.damage };
     } else this.round.unattributedContacts++;
     const series = strike?.seriesMetrics;
     if (series?.round === this.round && !series.reported) {
-      series.damage += damage;
-      series.hpRemoved += hpRemoved;
+      series.damage = roundHealth(series.damage + damage);
+      series.hpRemoved = roundHealth(series.hpRemoved + hpRemoved);
       series.hits += Number(outcome === 'hit');
       Object.assign(stats.lastCombo, { hits: series.hits, damage: series.damage });
     }
@@ -206,7 +216,8 @@ const battleTelemetry = {
       schemaVersion: combatReportVersion, combatRevision, droppedMatches: this.droppedMatches,
       matches: this.matches.map(match => ({ ...match, rounds: match.rounds.map(round => {
         const endingHp = round === this.round ? fighters.map(fighter => fighter.hp) : round.endingHp;
-        const hpReconciled = round.sides.every((side, index) => side.startingHp - side.hpLost + side.healed === endingHp[index]);
+        const hpReconciled = round.sides.every((side, index) =>
+          roundHealth(side.startingHp - side.hpLost + side.healed) === endingHp[index]);
         return { ...round, endingHp, hpReconciled };
       }) }))
     };

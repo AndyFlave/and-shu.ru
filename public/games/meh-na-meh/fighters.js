@@ -29,7 +29,7 @@ const normalMoves = {
   lowPunch:    { pose: 'body-punch', startup: .083, active: .08, recovery: .14, reach: 83, height: 104, band: 16, damage: 6, force: 99 },
   highKick:    { pose: 'kick', startup: .16, active: .095, recovery: .23, reach: 126, height: 110, band: 17, damage: 12, force: 229, level: 'high' },
   lowKick:     { pose: 'low-kick', startup: .13, active: .09, recovery: .20, reach: 105, height: 34, band: 16, damage: 10, force: 138, level: 'low' },
-  upper:       { pose: 'upper', startup: .145, active: .10, recovery: .29, reach: 90, height: 108, band: 37, damage: 17, force: 162, launch: 420 },
+  upper:       { pose: 'upper', startup: .145, active: .10, recovery: .29, reach: 90, height: 108, band: 37, damage: 17, force: 162, launch: 420, uppercut: true },
   crouchPunch: { pose: 'crouch-punch', startup: .09, active: .084, recovery: .158, reach: 75, height: 72, band: 16, damage: 8, force: 102 },
   knee:        { pose: 'crouch-knee', startup: .13, active: .088, recovery: .205, reach: 68, height: 61, band: 16, damage: 10, force: 138 },
   crouchKick:  { pose: 'crouch-kick', startup: .135, active: .095, recovery: .21, reach: 105, height: 25, band: 15, damage: 8, force: 86, level: 'low', hitStun: .145 },
@@ -116,6 +116,8 @@ const arthurAssists = {
   roll: { pose: 'verdict', reach: 127, height: 25, band: 23, level: 'low', damage: 15 }
 };
 
+const fighterScale = 1.287;
+
 /** @type {FighterDefinition[]} */
 const fighterRoster = [];
 
@@ -125,6 +127,9 @@ function registerFighter(fighter) {
   for (const key of /** @type {const} */ (['armLengthCm', 'legLengthCm'])) {
     const length = fighter[key];
     if (!Number.isFinite(length) || length <= 0) throw new RangeError('Invalid ' + key + ' for fighter: ' + fighter.id);
+  }
+  if (fighter.maxHealth !== undefined && (!Number.isSafeInteger(fighter.maxHealth) || fighter.maxHealth <= 0)) {
+    throw new RangeError('Invalid maxHealth for fighter: ' + fighter.id);
   }
   if (fighter.grabbedPose && !fighter.specialPoses?.includes(fighter.grabbedPose)) {
     throw new Error('Missing grabbed pose in specialPoses for fighter: ' + fighter.id);

@@ -9,9 +9,9 @@ registerFighter({
   specialName: 'Якорь ×37 · Ярость стального хвата',
   specialPoses: [
     'anchor', 'verdict', 'rage-shout', 'rage-idle', 'rage-guard', 'rage-jab', 'rage-body-punch', 'rage-kick', 'rage-low-kick',
-    'headbutt-windup', 'headbutt', 'headbutt-recover'
+    'headbutt-windup', 'headbutt', 'headbutt-recover', 'low-grip-back-right', 'low-grip-back-left'
   ],
-  speed: 219, airSpeed: 358, jump: 664, width: 28, height: 150, spark: '#f1a08f', throwStyle: 'hip',
+  speed: 219, airSpeed: 358, jump: 1086, width: 28, height: 150, spark: '#f1a08f', throwStyle: 'hip',
   moves: buildNormals({
     highPunch: { startup: .123, recovery: .195, reach: 99, damage: 10, force: 154 },
     lowPunch: { startup: .109, recovery: .185, damage: 9, force: 133, reach: 91, height: 111 },
@@ -30,15 +30,15 @@ registerFighter({
   abilities: [
     {
       name: 'Якорь ×37', input: ['down', 'forward', 'lowPunch'],
-      description: 'Нити летят до края арены. При попадании Катюха притягивает соперника вплотную и лишает его управления на 1 секунду. Блок и уклонение срывают захват. Перезарядка 7 секунд.',
+      description: 'Нити летят до края арены. При попадании Катюха притягивает соперника вплотную и лишает его управления на 1 секунду. В ярости замах короче и нити летят быстрее. Блок и уклонение срывают захват. Перезарядка 7 секунд.',
       move: { pose: 'anchor', startup: .39, active: .09, recovery: .40, spawn: 'anchor', cooldown: 7 }
     },
     {
       name: 'Ярость стального хвата', input: ['back', 'down', 'highPunch'],
-      description: 'После 34 HP накопленного урона вне блока Катюха может войти в ярость. Крик достаёт соперника на расстоянии до 120 единиц, снимает 1 HP и отталкивает на 300 единиц без оглушения. На 4 секунды урон выше на 20%, скорость ходьбы и бега выше на 15%. Кнопка блока превращается в удар головой.',
+      description: 'После 34 HP накопленного урона вне блока Катюха может войти в ярость. Крик сбивает атаку и на 0,35 секунды дезориентирует соперника в любой точке арены. В упоре крик дополнительно снимает 0,9 HP и отталкивает на расстояние до 300 единиц. На 4 секунды урон выше на 20%, скорость ходьбы и бега выше на 15%. Кнопка блока превращается в удар головой.',
       move: { pose: 'rage-shout', startup: .075, active: .10, recovery: .13, spawn: 'rage', cooldown: .7,
         damageThreshold: 34, duration: 4, damageMultiplier: 1.20, speedMultiplier: 1.15,
-        burst: { reach: 120, damage: 1, pushDistance: 300 },
+        burst: { reach: 120, damage: 1, pushDistance: 300, disorientation: .35 },
         headbutt: { pose: 'headbutt', startup: .105, active: .065, recovery: .155, reach: 78, reachLimb: 'fixed',
           height: 110, band: 25, damage: 10, force: 190, level: 'mid', travel: 12, lightDisorientation: .21 },
         combos: [
@@ -51,12 +51,18 @@ registerFighter({
             name: 'Артур, фас!', input: ['lowKick', 'headbutt', 'highPunch', 'highKick'],
             description: 'Лоу-кик открывает удар лбом и кулаком, после чего взъерошенный Артур подбрасывает соперника в прыжке.',
             finish: { launch: 390 }, catSteps: { 4: 'leap' }
+          },
+          {
+            name: 'Стальной узел', input: ['highPunch', 'headbutt', 'lowKick', 'highKick', 'highPunch'],
+            description: 'Кулак и удар лбом открывают выпад Артура. Катюха цепляет соперника нитями за ноги, резко стягивает их и валит его.',
+            finish: { pose: 'anchor', visual: 'thread-trip', reach: 145, height: 58, band: 38,
+              damage: 18, level: 'mid', launch: 145, knockdown: true }, catSteps: { 3: 'dash' }
           }
         ] }
     },
     {
       name: 'След Артура', input: ['down', 'back', 'highKick'],
-      description: 'Рыжий Артур пробегает по земле и бьёт снизу. В ярости он взъерошивается, бежит чуть быстрее и снимает 20 HP вместо 16. Спасают прыжок или нижний блок.',
+      description: 'Рыжий Артур пробегает по земле и бьёт снизу. В ярости он взъерошивается, бежит чуть быстрее и снимает 18 HP вместо 14,4. Спасают прыжок или нижний блок.',
       move: { pose: 'cast', startup: .41, active: .09, recovery: .39, spawn: 'arthur', cooldown: 2.10 }
     },
     {
@@ -68,9 +74,9 @@ registerFighter({
     {
       name: 'Захват за яйца', input: ['down', 'down', 'highPunch'], onlyAgainst: 'nikitos',
       unavailableMessage: 'Приём работает только против Никитоса',
-      description: 'Только против Никитоса. Захват в упор проходит через блок и заставляет его согнуться. Прыжок и шаг назад спасают.',
-      move: { pose: 'grabLow', startup: .285, active: .087, recovery: .47, reach: 64, height: 65, band: 23,
-        damage: 18, force: 225, hitStun: .38, throw: true, grip: true, cooldown: 1.9 }
+      description: 'Только против Никитоса. Катюха разворачивается, хватает и ненадолго приподнимает его. Удержание длится 0,32 с. После отпускания у Никитоса 0,84 с сильной дизориентации. Проходит через блок вблизи. Спасают прыжок и отскок.',
+      move: { pose: 'grabLow', startup: .285, active: .087, recovery: .17, reach: 82, height: 67, band: 23,
+        damage: 18, force: 72, strongDisorientation: .84, throw: true, grip: true, cooldown: 3.20 }
     }
   ],
   combos: [
