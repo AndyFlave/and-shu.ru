@@ -232,7 +232,7 @@ function drawProtocolFinale(ctx, scene) {
   }
   ctx.save();
   ctx.beginPath();
-  ctx.rect(scene.viewportLeft ?? arenaBounds.left, 0, arenaViewport.width, floor + 4);
+  ctx.rect(scene.viewportLeft ?? arenaBounds.left, 0, scene.viewportWidth ?? arenaViewport.width, floor + 4);
   ctx.clip();
   drawFinaleDuel(ctx, scene);
   ctx.restore();
@@ -479,7 +479,7 @@ function drawPotFriendship(ctx,scene) {
   if(time>.32&&hand)drawPotCandy(ctx,hand.x,hand.y-4,face*.30);
 }
 
-function drawFatality(ctx, fighters, floor, finale, viewportLeft = arenaBounds.left) {
+function drawFatality(ctx, fighters, floor, finale, viewportLeft = arenaBounds.left, viewportWidth = arenaViewport.width) {
   const time = Math.min(1, finale.elapsed / finale.script.duration);
   const winner = fighters[finale.winner];
   const loser = fighters[1 - finale.winner];
@@ -488,7 +488,7 @@ function drawFatality(ctx, fighters, floor, finale, viewportLeft = arenaBounds.l
   const slide = finaleEase(finaleBeat(time, 0, .14));
   const winnerX = winner.x + (center - face * 108 - winner.x) * slide;
   const loserX = loser.x + (center + face * 82 - loser.x) * slide;
-  finale.script.draw(ctx, { floor, face, time, viewportLeft,
+  finale.script.draw(ctx, { floor, face, time, viewportLeft, viewportWidth,
     winner: { fighter: winner, x: winnerX, y: floor, opacity: 1, turn: 0, pose: 'idle' },
     loser: { fighter: loser, x: loserX, y: floor, opacity: 1, turn: 0, pose: 'hit-back' }
   });

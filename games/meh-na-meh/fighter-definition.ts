@@ -177,6 +177,20 @@ export interface DrunkVariant {
   readonly fury: number
 }
 
+export interface LocomotionClip {
+  readonly cycleDistance: number
+  readonly pivot: number
+  readonly frames: readonly {
+    readonly pose: `walk-forward-${number}` | `walk-backward-${number}` | `run-forward-${number}`
+    readonly distance: number
+    readonly pivot?: number
+  }[]
+  readonly settle?: readonly {
+    readonly pose: `walk-settle-${number}` | `walk-backward-settle-${number}` | `run-settle-${number}`
+    readonly pivot: number
+  }[]
+}
+
 export interface FighterDefinition {
   readonly id: string
   readonly name: string
@@ -197,7 +211,12 @@ export interface FighterDefinition {
   readonly jump: number
 
   readonly art?: string
+  readonly artVariant?: string
+  readonly artVariants?: Readonly<Record<string, Readonly<Partial<Record<string, string>>>>>
   readonly maxHealth?: number
+  readonly walkForward?: LocomotionClip
+  readonly walkBackward?: LocomotionClip
+  readonly runForward?: LocomotionClip
   readonly specialPoses?: readonly SignaturePose[]
   readonly grabbedPose?: SignaturePose
   readonly poseRotation?: Readonly<Partial<Record<MovePose, number>>>

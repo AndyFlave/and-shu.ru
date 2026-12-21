@@ -2,6 +2,8 @@
 
 const gameImageSources = new WeakMap();
 const gameImageLoads = new WeakMap();
+const readyGameImages = new WeakSet();
+const releasedGameImages = new WeakSet();
 const gameImageQueue = [];
 const gameImageConcurrency = 6;
 let activeGameImageLoads = 0;
@@ -29,9 +31,19 @@ async function decodeGameImage(image) {
 function drainGameImageQueue() {
   while (activeGameImageLoads < gameImageConcurrency && gameImageQueue.length) {
     const { image, resolve, reject } = gameImageQueue.shift();
-    activeGameImageLoads++;
-    decodeGameImage(image).then(resolve, error => {
+    if (releasedGameImages.delete(image)) {
       gameImageLoads.delete(image);
+      resolve();
+      continue;
+    }
+    activeGameImageLoads++;
+    decodeGameImage(image).then(() => {
+      readyGameImages.add(image);
+      if (releasedGameImages.delete(image)) releaseGameImage(image);
+      resolve();
+    }, error => {
+      gameImageLoads.delete(image);
+      releasedGameImages.delete(image);
       reject(error);
     }).finally(() => {
       activeGameImageLoads--;
@@ -41,6 +53,7 @@ function drainGameImageQueue() {
 }
 
 function loadGameImage(image) {
+  releasedGameImages.delete(image);
   const pending = gameImageLoads.get(image);
   if (pending) return pending;
   const promise = new Promise((resolve, reject) => {
@@ -49,4 +62,25 @@ function loadGameImage(image) {
   gameImageLoads.set(image, promise);
   drainGameImageQueue();
   return promise;
+}
+
+function releaseGameImage(image) {
+  if (!gameImageLoads.has(image)) return;
+  if (!readyGameImages.has(image)) {
+    releasedGameImages.add(image);
+    return;
+  }
+  readyGameImages.delete(image);
+  gameImageLoads.delete(image);
+  image.removeAttribute('src');
+}
+
+const fighterArtImages = new Map();
+
+function createFighterArtImage(model, pose, prefix) {
+  const source = fighterArtPath(model, pose, prefix);
+  if (!fighterArtImages.has(model.id)) fighterArtImages.set(model.id, new Map());
+  const images = fighterArtImages.get(model.id);
+  if (!images.has(source)) images.set(source, createGameImage(source));
+  return images.get(source);
 }

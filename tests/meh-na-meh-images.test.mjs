@@ -22,6 +22,7 @@ function createLoader() {
     requests,
     create: runInContext('createGameImage', context),
     load: runInContext('loadGameImage', context),
+    release: runInContext('releaseGameImage', context),
   }
 }
 
@@ -60,4 +61,35 @@ test('refused image streams retry once and an exhausted request can be retried l
   assert.equal(requests.length, 3)
   requests[2].resolve()
   await retry
+})
+
+test('released art detaches from the image and can be loaded again', async () => {
+  const { requests, create, load, release } = createLoader()
+  const image = create('assets/fighter.webp')
+  const first = load(image)
+  requests[0].resolve()
+  await first
+  release(image)
+  assert.equal(image.src, '')
+  const second = load(image)
+  assert.notEqual(second, first)
+  requests[1].resolve()
+  await second
+  assert.equal(image.src, 'assets/fighter.webp')
+})
+
+test('leaving a selection skips its queued art and reselecting keeps the in-flight image', async () => {
+  const { requests, create, load, release } = createLoader()
+  const images = Array.from({ length: 7 }, (_, index) => create(`assets/${index}.webp`))
+  const pending = images.map(load)
+  release(images[0])
+  release(images[1])
+  release(images[6])
+  assert.equal(load(images[1]), pending[1])
+  for (const request of requests) request.resolve()
+  await Promise.all(pending)
+  assert.equal(requests.length, 6)
+  assert.equal(images[0].src, '')
+  assert.equal(images[1].src, 'assets/1.webp')
+  assert.equal(images[6].src, '')
 })

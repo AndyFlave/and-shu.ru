@@ -2,28 +2,38 @@
 
 const arenaViewport = Object.freeze({ width: 1100, height: 510 });
 const arenaPresentationHeight = 600;
+const arenaComfortHeight = 687.5;
+const arenaMinimumViewWidth = 760;
 
-function arenaPresentationScale(width, height) {
-  return Math.min(width / arenaViewport.width, height / arenaPresentationHeight);
+function responsiveArenaWidth(width, height, requiredWidth = 0) {
+  return Math.min(arenaViewport.width, Math.max(arenaMinimumViewWidth, Math.ceil(width * arenaComfortHeight / height), Math.ceil(requiredWidth)));
 }
 
-function fitArenaPresentation(width, height, pixelRatio) {
-  const scale = arenaPresentationScale(width, height);
+function arenaPresentationScale(width, height, viewWidth = responsiveArenaWidth(width, height)) {
+  return Math.min(width / viewWidth, height / arenaPresentationHeight);
+}
+
+function fitArenaPresentation(width, height, pixelRatio, requiredWidth = 0) {
+  const viewWidth = responsiveArenaWidth(width, height, requiredWidth);
+  const scale = arenaPresentationScale(width, height, viewWidth);
   const renderScale = Math.min(2, Math.max(1, Math.ceil(scale * pixelRatio * 10) / 10));
   return {
-    displayWidth: arenaViewport.width * scale,
+    viewWidth,
+    displayWidth: viewWidth * scale,
     displayHeight: arenaViewport.height * scale,
-    renderWidth: Math.round(arenaViewport.width * renderScale),
+    renderWidth: Math.round(viewWidth * renderScale),
     renderHeight: Math.round(arenaViewport.height * renderScale),
     renderScale
   };
 }
 
-function fitArenaPanorama(width, height, worldWidth, imageAspect, cameraCenter) {
-  const scale = arenaPresentationScale(width, height);
-  const imageWidth = Math.max(width, height * imageAspect, worldWidth * scale);
+function fitArenaPanorama(width, height, worldWidth, imageAspect, cameraCenter, viewWidth = responsiveArenaWidth(width, height)) {
+  const scale = arenaPresentationScale(width, height, viewWidth);
+  const cameraTravel = Math.max(0, worldWidth - viewWidth) * scale;
+  const imageWidth = Math.max(width + cameraTravel, height * imageAspect);
   const travel = imageWidth - width;
-  const offset = Math.min(travel, Math.max(0, imageWidth * cameraCenter - width / 2));
+  // The floor and fighters must move by the same screen distance when the camera pans.
+  const offset = Math.min(travel, Math.max(0, travel / 2 + (cameraCenter - .5) * worldWidth * scale));
   return { width: imageWidth, position: travel > 0 ? offset / travel : .5 };
 }
 
@@ -36,11 +46,11 @@ function followArenaCamera(bounds, viewportWidth, fighters, previousLeft, dt, ma
   const last = Math.max(fighters[0].x, fighters[1].x);
   const worldLeft = bounds.left;
   const worldRight = bounds.right - viewportWidth;
-  const target = clamp((first + last - viewportWidth) / 2, worldLeft, worldRight);
   const min = clamp(last + margin - viewportWidth, worldLeft, worldRight);
   const max = clamp(first - margin, worldLeft, worldRight);
-  const blend = 1 - Math.exp(-dt * 10);
-  return clamp(previousLeft + (target - previousLeft) * blend, min, max);
+  // Keep the scene still while both fighters fit inside the camera's safe area.
+  if (min > max) return clamp((first + last - viewportWidth) / 2, worldLeft, worldRight);
+  return clamp(previousLeft, min, max);
 }
 
 function keepFightersInView(fighters, previous, bounds) {

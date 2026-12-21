@@ -3,11 +3,11 @@
 const canvas = document.querySelector('#arena');
 const context = canvas.getContext('2d');
 const baseArenaWidth = arenaViewport.width;
-const arenaMargin = 44;
 const cameraMargin = 105;
 const arenaBounds = { left: 0, right: baseArenaWidth };
-const stageBounds = { left: arenaMargin, right: baseArenaWidth - arenaMargin };
+const stageBounds = { left: cameraMargin, right: baseArenaWidth - cameraMargin };
 let cameraLeft = arenaBounds.left;
+const renderViewport = { ...arenaViewport };
 let stageSize = { width: arenaViewport.width, height: arenaViewport.height };
 const floor = 422;
 const defaultRoundLength = 90;
@@ -181,32 +181,37 @@ const arenaScreens = new Set(['intro', 'fight', 'between', 'transition', 'finish
 function configureArenaBounds() {
   const arena = arenas[arenaSlot];
   const width = arenaWorldWidth(arena, arenaViewport.width);
-  const margin = arena.width ? cameraMargin : arenaMargin;
   arenaBounds.left = (baseArenaWidth - width) / 2;
   arenaBounds.right = arenaBounds.left + width;
-  stageBounds.left = arenaBounds.left + margin;
-  stageBounds.right = arenaBounds.right - margin;
-  if (width > arenaViewport.width) stageBounds.maxSeparation = arenaViewport.width - 2 * cameraMargin;
+  stageBounds.left = arenaBounds.left + cameraMargin;
+  stageBounds.right = arenaBounds.right - cameraMargin;
+  configureViewportSeparation();
+}
+
+function configureViewportSeparation() {
+  if (arenaBounds.right - arenaBounds.left > renderViewport.width) {
+    stageBounds.maxSeparation = Math.min(stageBounds.right - stageBounds.left, renderViewport.width - 2 * cameraMargin);
+  }
   else delete stageBounds.maxSeparation;
 }
 
-function updateArenaCamera(dt) {
+function updateArenaCamera(dt, renderFraction = 1) {
   const worldWidth = arenaBounds.right - arenaBounds.left;
   const showingBattle = arenaScreens.has(screen);
   const arena = arenas[screen === 'roster' ? rosterArena : arenaSlot];
-  const margin = arena.width ? cameraMargin : arenaMargin;
-  if (!showingBattle) cameraLeft = 0;
+  if (!showingBattle) cameraLeft = (baseArenaWidth - renderViewport.width) / 2;
   else if (finale?.executing && (screen === 'fatality' || screen === 'match')) {
-    finale.center = clamp(finale.center ?? cameraLeft + arenaViewport.width / 2,
-      arenaBounds.left + arenaViewport.width / 2, arenaBounds.right - arenaViewport.width / 2);
-    cameraLeft = finale.center - arenaViewport.width / 2;
+    finale.center = clamp(finale.center ?? cameraLeft + renderViewport.width / 2,
+      arenaBounds.left + renderViewport.width / 2, arenaBounds.right - renderViewport.width / 2);
+    cameraLeft = finale.center - renderViewport.width / 2;
   } else {
-    cameraLeft = followArenaCamera(arenaBounds, arenaViewport.width, fighters, cameraLeft, dt, margin);
+    const cameraActors = fighters.map(fighter => ({ x: renderLocomotionX(fighter, renderFraction) }));
+    cameraLeft = followArenaCamera(arenaBounds, renderViewport.width, cameraActors, cameraLeft, dt, cameraMargin);
   }
   if (!arena.backgroundAspect) return;
   const width = showingBattle ? worldWidth : arenaWorldWidth(arena, arenaViewport.width);
-  const center = showingBattle ? (cameraLeft + arenaViewport.width / 2 - arenaBounds.left) / width : .5;
-  const panorama = fitArenaPanorama(stageSize.width, stageSize.height, width, arena.backgroundAspect, center);
+  const center = showingBattle ? (cameraLeft + renderViewport.width / 2 - arenaBounds.left) / width : .5;
+  const panorama = fitArenaPanorama(stageSize.width, stageSize.height, width, arena.backgroundAspect, center, renderViewport.width);
   view.stage.style.setProperty('--arena-background-size', panorama.width + 'px auto');
   view.stage.style.setProperty('--arena-background-x', panorama.position * 100 + '%');
 }
@@ -219,23 +224,28 @@ function constrainFighterDistance(previous) {
 function resizePresentation({ width, height }) {
   if (!width || !height) return;
   stageSize = { width, height };
-  const { displayWidth, displayHeight, renderWidth, renderHeight, renderScale } =
-    fitArenaPresentation(width, height, window.devicePixelRatio || 1);
+  const requiredWidth = fighters?.length === 2 ? Math.abs(fighters[0].x - fighters[1].x) + 2 * cameraMargin : 0;
+  const previousWidth = renderViewport.width;
+  const { displayWidth, displayHeight, renderWidth, renderHeight, viewWidth } =
+    fitArenaPresentation(width, height, window.devicePixelRatio || 1, requiredWidth);
+  renderViewport.width = viewWidth;
+  cameraLeft += (previousWidth - viewWidth) / 2;
+  configureViewportSeparation();
   view.stage.style.setProperty('--playfield-width', displayWidth + 'px');
   view.stage.style.setProperty('--playfield-height', displayHeight + 'px');
   view.stage.style.setProperty('--hud-scale', Math.max(1, displayWidth / 1280));
   if (canvas.width !== renderWidth || canvas.height !== renderHeight) {
     canvas.width = renderWidth;
     canvas.height = renderHeight;
-    context.setTransform(renderScale, 0, 0, renderScale, 0, 0);
   }
+  context.setTransform(canvas.width / renderViewport.width, 0, 0, canvas.height / renderViewport.height, 0, 0);
   updateArenaCamera(Infinity);
 }
 
 function resetArena() {
   resetFightClock();
   configureArenaBounds();
-  cameraLeft = 0;
+  cameraLeft = (baseArenaWidth - renderViewport.width) / 2;
   fighters = lineup.map((slot, index) => {
     const model = fighterRoster[slot];
     const arenaHealthBonus = arenas[arenaSlot].healthBonuses?.[model.id] ?? 0;
@@ -247,6 +257,7 @@ function resetArena() {
       vy: 0, airX: 0, airTime: 0, airSpent: false, roll: 0, jumpUntil: 0, jumpDirection: 0,
       takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
       knock: 0, stun: 0, flash: 0, stride: 0,
+      walkDirection: 0, walkClip: null, walkDistance: null, walkTransition: null, walkFacing: index ? -1 : 1,
       crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
       stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
       rageMove: model.abilities.find(ability => ability.move.spawn === 'rage')?.move,
@@ -267,7 +278,7 @@ function resetArena() {
   view.lines.hidden = true;
   lastHud = '';
   updateHud();
-  updateArenaCamera(Infinity);
+  resizePresentation(stageSize);
 }
 
 function fighterPerk(fighter) {
@@ -462,7 +473,7 @@ function startFinishWindow(winner) {
   const options = finisherOptions(winner.model);
   finale = { winner: winner.index, face: winner.face, script: options[0],
     options, progresses: options.map(() => 0),
-    center: cameraLeft + arenaViewport.width / 2,
+    center: cameraLeft + renderViewport.width / 2,
     elapsed: 0, progress: 0, executing: false };
   screen = 'finish';
   view.veil.hidden = true;
@@ -639,6 +650,7 @@ function dismissOpening() {
 
 function returnToMainMenu() {
   rosterPreparation = null;
+  releaseUnusedFighterArt();
   settings.dialog.close();
   stopCombatRecording();
   clearGameKeys();
@@ -721,6 +733,7 @@ function openRoster() {
 
 function leaveRoster() {
   rosterPreparation = null;
+  releaseUnusedFighterArt();
   screen = rosterReturn;
   showRoster(false);
   view.veil.hidden = false;
@@ -730,16 +743,25 @@ function leaveRoster() {
 async function prepareMatchArt(selection, arena) {
   const ids = [...new Set(selection.map(slot => fighterRoster[slot].id))];
   const poses = ids.flatMap(id => Object.values(fighterSprites.get(id)));
-  const finishers = ids.flatMap(id => [
-    ...Object.values(finaleAnimalSprites.get(id)), ...Object.values(finaleBabySprites.get(id)),
-    ...Object.values(finaleFriendshipSprites.get(id) ?? {}), ...Object.values(finaleFriendshipResponses.get(id)),
-    potFriendSprites.get(id)
-  ].filter(Boolean));
+  const fightersArt = ids.flatMap(id => [...fighterArtImages.get(id).values()]);
   const background = createGameImage('assets/' + (arena.background ?? arena.id + '.webp'));
-  const images = new Set([...poses, ...finishers, ...Object.values(wetChildSprites), ...Object.values(arthurSprites),
+  const images = new Set([...fightersArt, ...Object.values(wetChildSprites), ...Object.values(arthurSprites),
     ...Object.values(edProps), ouroborosSprite, ragingArthurSprite, katanaSprite, katanaScabbard, background]);
   await Promise.all([...images].map(loadGameImage));
-  for (const pose of poses) spriteSilhouette(pose);
+  if (rosterPreparation === selection) {
+    for (const pose of poses) spriteSilhouette(pose);
+  }
+}
+
+function releaseUnusedFighterArt() {
+  const keep = new Set([...lineup, ...(rosterPreparation ?? [])].map(slot => fighterRoster[slot].id));
+  for (const [id, images] of fighterArtImages) {
+    if (keep.has(id)) continue;
+    const idle = fighterSprites.get(id).idle;
+    for (const image of images.values()) {
+      if (image !== idle) releaseGameImage(image);
+    }
+  }
 }
 
 async function fightWithSelection() {
@@ -754,6 +776,7 @@ async function fightWithSelection() {
   } catch (error) {
     if (rosterPreparation !== selection) return;
     rosterPreparation = null;
+    releaseUnusedFighterArt();
     renderRoster();
     rosterView.status.textContent = 'Не удалось загрузить ' + error.message + '. Повторите запуск боя.';
     return;
@@ -761,6 +784,7 @@ async function fightWithSelection() {
   if (rosterPreparation !== selection || screen !== 'roster') return;
   rosterPreparation = null;
   lineup = selection;
+  releaseUnusedFighterArt();
   lineupVariants = variants;
   arenaSlot = selectedArena;
   startMatch();
@@ -805,7 +829,7 @@ function renderRoster() {
     'Портреты для игрока ' + (rosterFocus + 1) + '. Подтвердите выбор каждого бойца.';
 }
 
-const portraitPath = model => 'assets/' + (model.art ?? model.id) + '-portrait.webp';
+const portraitPath = model => fighterArtPath(model, 'portrait');
 
 function readGuidePreferences() {
   try {
@@ -1333,6 +1357,7 @@ function inputFor(fighter, pad) {
 function resetFightClock() {
   combatClock.reset();
   pendingFightInputs = null;
+  for (const fighter of fighters ?? []) fighter.previousTickX = fighter.x;
 }
 
 function tick(dt, pads) {
@@ -1345,6 +1370,7 @@ function tick(dt, pads) {
   const heldInputs = inputs.map(heldFightInput);
   let advanced = false;
   combatClock.advance(dt, step => {
+    for (const fighter of fighters) fighter.previousTickX = fighter.x;
     tickCombat(step, inputs);
     inputs = heldInputs;
     pendingFightInputs = null;
@@ -1404,6 +1430,7 @@ function tickCombat(dt, inputs) {
   constrainFighterDistance(positions);
   for (const fighter of fighters) advanceStrike(fighter, dt);
   constrainFighterDistance(positions);
+  for (const fighter of fighters) advanceLocomotion(fighter, dt);
   const hits = fighters.map((fighter, index) => strikeHit(fighter, fighters[1 - index])).filter(Boolean);
   flyProjectiles(dt, hits);
   flyHazards(dt, hits);
@@ -1575,9 +1602,11 @@ function frame(stamp) {
   const showBoxes = showCollisionBoxes && screen === 'fight';
   if (collisionLegend.hidden === showBoxes) collisionLegend.hidden = !showBoxes;
   renderCombatMetrics(stamp);
-  updateArenaCamera(dt);
-  drawFight(context, arenaViewport, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
-    arenaScreens.has(screen) ? finale : null, showBoxes, cameraLeft);
+  const renderFraction = combatAdvanced && screen === 'fight' && !showBoxes && !activeThrow && !hitStop
+    ? combatClock.renderFraction() : 1;
+  updateArenaCamera(dt, renderFraction);
+  drawFight(context, renderViewport, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
+    arenaScreens.has(screen) ? finale : null, showBoxes, cameraLeft, renderFraction);
   requestAnimationFrame(frame);
 }
 

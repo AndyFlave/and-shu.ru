@@ -44,20 +44,20 @@ function drawEdHalo(ctx, x, y) {
   ctx.restore();
 }
 
-function drawEdGrapple(ctx, grab, viewportLeft) {
+function drawEdGrapple(ctx, grab, viewportLeft, viewportWidth = arenaViewport.width) {
   const { source, target } = grab.hit;
   const progress = grab.elapsed / grab.style.time;
   ctx.save();
   if (grab.wedding) {
     const curtain = easeGrapple((progress - .15) / .16) * (1 - easeGrapple((progress - .62) / .22));
     ctx.fillStyle = 'rgba(7,6,9,' + curtain * .94 + ')';
-    ctx.fillRect(viewportLeft, 0, arenaViewport.width, arenaViewport.height);
+    ctx.fillRect(viewportLeft, 0, viewportWidth, arenaViewport.height);
     if (curtain > .52) {
       ctx.globalAlpha = curtain;
       ctx.fillStyle = '#e9dcb6';
       ctx.font = 'bold 22px system-ui';
       ctx.textAlign = 'center';
-      ctx.fillText('За сараем…', viewportLeft + arenaViewport.width / 2, floor - 205);
+      ctx.fillText('За сараем…', viewportLeft + viewportWidth / 2, floor - 205);
     }
   } else {
     const hand = posePoint(source, [.69, .43]);
@@ -182,14 +182,16 @@ const lowGripHands = { 'low-grip-back-right': [.94, .56], 'low-grip-back-left': 
 const lowGripSocket = [.43, .60];
 const fighterSprites = new Map(fighterRoster.map(fighter => [
   fighter.id,
-  Object.fromEntries([...commonPoses, ...(fighter.specialPoses ?? [])].map(pose => {
-    const image = createGameImage('assets/' + (fighter.art ?? fighter.id) + '-' + pose + '.webp');
+  Object.fromEntries([...commonPoses, ...(fighter.specialPoses ?? []),
+    ...fighterLocomotionClips(fighter).flatMap(clip =>
+      [...clip.frames, ...(clip.settle ?? [])].map(frame => frame.pose))].map(pose => {
+    const image = createFighterArtImage(fighter, pose);
     return [pose, image];
   }))
 ]));
-const potFriendSprites = new Map(['nikitos','shushun','katyukha','tanya','lyokha','sanya','kosyak','eluardo'].map(id=>{
-  const image = createGameImage('assets/' + id + '-friend-back.webp');
-  return [id,image];
+const potFriendSprites = new Map(fighterRoster.filter(model => model.id !== 'potekha').map(model=>{
+  const image = createFighterArtImage(model, 'friend-back', model.id);
+  return [model.id,image];
 }));
 const ouroborosSprite = createGameImage('assets/ouroboros-beast.webp');
 const wetRunFrames = ['run-one', 'run-two', 'run-three', 'run-four'];
@@ -294,6 +296,36 @@ function strikeTransition(fighter, phase) {
   };
 }
 
+function locomotionFrame(fighter) {
+  if (!canAnimateLocomotion(fighter) || fighter.walkFacing !== fighter.face) return null;
+  const transition = fighter.walkTransition;
+  if (transition) {
+    const poses = transition.clip.settle;
+    const index = Math.min(poses.length - 1, Math.floor(transition.elapsed / transition.duration * poses.length));
+    return poses[transition.mode === 'start' ? poses.length - 1 - index : index];
+  }
+  const clip = fighter.walkClip;
+  const distance = fighter.walkDistance;
+  if (!clip || !fighter.walkDirection || !fighter.walking || distance == null) return null;
+  let frame = clip.frames[0];
+  for (let index = 1; index < clip.frames.length; index++) {
+    const next = clip.frames[index];
+    if (distance < (frame.distance + next.distance) / 2) break;
+    frame = next;
+  }
+  if (distance >= (frame.distance + clip.cycleDistance) / 2) {
+    frame = clip.frames[0];
+  }
+  // The frame selects a pose; its position follows the simulated movement continuously.
+  return { pose: frame.pose, pivot: frame.pivot ?? clip.pivot };
+}
+
+function renderLocomotionX(fighter, fraction) {
+  if (fraction === 1 || fighter.previousTickX === undefined ||
+      (!locomotionFrame(fighter) && !(fighter.bodyPushed && canAnimateLocomotion(fighter)))) return fighter.x;
+  return fighter.previousTickX + (fighter.x - fighter.previousTickX) * fraction;
+}
+
 function fighterFrame(fighter, staggerTime = null) {
   if (fighter.wetRitual) return null;
   const { model, strike, reaction, throwFrame } = fighter;
@@ -355,6 +387,9 @@ function fighterFrame(fighter, staggerTime = null) {
   } else if (!fighter.hp || fighter.downed || (reaction?.kind !== 'guard' && reaction && !strike && !fighter.takeoff)) {
     pose = !fighter.hp || fighter.downed || !grounded(fighter) ? 'hit-air' : 'hit-back';
   }
+  const walkCandidate = pose === 'idle' ? locomotionFrame(fighter) : null;
+  const walk = walkCandidate && sprites[walkCandidate.pose]?.naturalWidth ? walkCandidate : null;
+  if (walk) pose = walk.pose;
   if (!sprites[pose]?.naturalWidth) pose = 'idle';
   let frame = sprites[pose];
   if (rageActive(fighter)) {
@@ -362,14 +397,14 @@ function fighterFrame(fighter, staggerTime = null) {
     if (rageFrame?.naturalWidth) frame = rageFrame;
   }
   const { width, height } = fighterSpriteSize(model, sprites.idle, frame);
-  const step = moving ? Math.abs(stride) * 2 : 0;
+  const step = moving && !walk ? Math.abs(stride) * 2 : 0;
   const released = pose === 'hit-air' && !fighter.downed && !grounded(fighter) ? reaction?.releasePose : null;
   const recoiling = pose === 'hit-back' || pose === 'hit-air' || reaction?.kind === 'grabbed';
   const onFloor = pose.startsWith('prone-') || pose === 'puddle-prone';
   const face = throwFrame?.face ?? released?.face ??
     (onFloor && reaction ? reaction.from : recoiling && reaction ? -reaction.from : strike?.face ?? fighter.face);
   const swordPose = katana?.pose === pose;
-  let x = swordPose ? fighter.x : Math.round(fighter.x);
+  let x = swordPose || walk || canAnimateLocomotion(fighter) ? fighter.x : Math.round(fighter.x);
   let y = swordPose ? fighter.y - step : Math.round(fighter.y - step);
   x += throwFrame?.offsetX ?? 0;
   y += throwFrame?.offsetY ?? 0;
@@ -428,15 +463,15 @@ function fighterFrame(fighter, staggerTime = null) {
   else if (pose === 'spit-up' && strike?.move.lowSpit && strike.move.damage <= 6) angle = .12;
   else if (transition) angle = transition.angle;
   else if (fighter.guard && reaction?.kind === 'guard') angle = -.035 * Math.min(1, (reaction.length - reaction.age) * 10);
-  else if (fighter.running) angle = .18 * movementPose + stride * .045;
+  else if (fighter.running && !walk) angle = .18 * movementPose + stride * .045;
   else if (fighter.backstep) angle = -.17;
-  else if (moving) angle = stride * .045;
+  else if (moving && !walk) angle = stride * .045;
   if (followThrough && !special && !headbutt) {
     const recoil = clamp(recoveryAge / followThroughTime, 0, 1);
     x -= face * (1 + recoil * 8);
     angle += recoil * .075;
   }
-  const view = { frame, pose, x, y, face, angle, width, height, drawX: -width * spritePoses[pose], drawY: 3 - height,
+  const view = { frame, pose, x, y, face, angle, width, height, drawX: -width * (walk?.pivot ?? spritePoses[pose]), drawY: 3 - height,
     katana: katana?.pose === pose ? katana : null };
   if (prone) lowerProneFrame(view, prone);
   if (pose === 'low-grip-shaken') view.y += floor + 3 - frameBottom(view);
@@ -1093,7 +1128,7 @@ function drawHazard(ctx, hazard, clock, fighters) {
   ctx.restore();
 }
 
-function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.left) {
+function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.left, viewportWidth = arenaViewport.width) {
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1.4;
@@ -1132,7 +1167,7 @@ function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.l
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'center';
     const labelWidth = ctx.measureText(label).width + 12;
-    const center = clamp((attack.left + attack.right) / 2, viewportLeft + labelWidth / 2, viewportLeft + arenaViewport.width - labelWidth / 2);
+    const center = clamp((attack.left + attack.right) / 2, viewportLeft + labelWidth / 2, viewportLeft + viewportWidth - labelWidth / 2);
     const top = Math.max(16, Math.min(attack.top, bodyTop(fighter) - 24));
     ctx.fillStyle = '#121713e8';
     ctx.fillRect(center - labelWidth / 2, top - 16, labelWidth, 15);
@@ -1151,7 +1186,7 @@ function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.l
 }
 
 function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects, clock, snowing, finale = null, showCollisionBoxes = false,
-  viewportLeft = typeof cameraLeft === 'number' ? cameraLeft : arenaBounds.left) {
+  viewportLeft = typeof cameraLeft === 'number' ? cameraLeft : arenaBounds.left, renderFraction = 1) {
   ctx.clearRect(0, 0, viewport.width, viewport.height);
   ctx.save();
   if (reducedMotion.matches) clock = 0;
@@ -1167,10 +1202,11 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
   ctx.globalAlpha = 1;
   ctx.translate(-viewportLeft, 0);
   if (finale?.executing) {
-    drawFatality(ctx, fighters, floor, finale, viewportLeft);
+    drawFatality(ctx, fighters, floor, finale, viewportLeft, viewport.width);
     ctx.restore();
     return;
   }
+  const drawPositions = fighters.map(fighter => renderLocomotionX(fighter, renderFraction));
   for (const fighter of fighters) {
     if (fighter.strike?.wetAnchorAim) drawWetAnchorMark(ctx, fighter.strike.wetAnchorAim.origin);
     if (fighter.strike?.portalX !== undefined && !fighter.strike.landed) {
@@ -1184,8 +1220,9 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     if (fighter.wetRitual) continue;
     const height = floor - fighter.y - (fighter.throwFrame?.held ? fighter.throwFrame.offsetY ?? 0 : 0);
     const distance = clamp(height / 140, 0, 1);
-    ellipse(ctx, '#10171091', fighter.x, floor + 1, (52 - distance * 19) * fighterScale, 9 - distance * 3);
-    ellipse(ctx, '#0f100f5c', fighter.x, floor + 2, (35 - distance * 14) * fighterScale, 6);
+    const shadowX = drawPositions[fighter.index];
+    ellipse(ctx, '#10171091', shadowX, floor + 1, (52 - distance * 19) * fighterScale, 9 - distance * 3);
+    ellipse(ctx, '#0f100f5c', shadowX, floor + 2, (35 - distance * 14) * fighterScale, 6);
   }
   const mirror = fighters[0].model.id === fighters[1].model.id;
   const grabInProgress = fighters[0].strike?.move.grip && fighters[1].reaction?.kind === 'grabbed';
@@ -1197,6 +1234,8 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     if (fighter.wetRitual) continue;
     if (grab?.wedding && fighter === grab.hit.target && grab.elapsed / grab.style.time > .66 &&
         grab.elapsed / grab.style.time < .87) continue;
+    ctx.save();
+    ctx.translate(drawPositions[fighter.index] - fighter.x, 0);
     drawFighter(ctx, fighter, mirror, finale && fighter.index !== finale.winner ? finale.elapsed : null);
     if (mirror && fighter.hp) {
       ctx.fillStyle = fighter.index ? '#a1d9cf' : '#ebcb79';
@@ -1204,9 +1243,10 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
       ctx.textAlign = 'center';
       ctx.fillText((fighter.index + 1) + 'P', fighter.x, floor + 18);
     }
+    ctx.restore();
   }
   if (grab?.showHands) drawFighter(ctx, grab.hit.source, mirror, null, true);
-  if (grab?.edGrapple) drawEdGrapple(ctx, grab, viewportLeft);
+  if (grab?.edGrapple) drawEdGrapple(ctx, grab, viewportLeft, viewport.width);
   for (const hazard of hazards) {
     if (hazard.type !== 'wetAnchor' || !hazard.holding) continue;
     const target = fighters[1 - hazard.owner];
@@ -1380,6 +1420,6 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     }
     if (effect.guard) ellipse(ctx, '#eaf7eb85', effect.x, effect.y, 13, 17);
   }
-  if (showCollisionBoxes) drawCollisionBoxes(ctx, fighters, effects, viewportLeft);
+  if (showCollisionBoxes) drawCollisionBoxes(ctx, fighters, effects, viewportLeft, viewport.width);
   ctx.restore();
 }

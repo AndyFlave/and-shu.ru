@@ -17,6 +17,9 @@ function createCombatClock(rate) {
     },
     reset() {
       remainder = 0;
+    },
+    renderFraction() {
+      return Math.min(1, remainder / step);
     }
   };
 }

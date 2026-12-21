@@ -35,6 +35,24 @@ function loadCombat() {
   return context
 }
 
+test('art variants can override an individual pose while sharing the base art and frame cache', () => {
+  const context = loadRoster()
+  const result = runInContext(`
+    (() => {
+      const model = { ...fighterRoster[0], id: 'test-art', art: 'base',
+        artVariant: 'alternate', artVariants: { alternate: { idle: 'assets/alternate-idle.webp' } } };
+      return {
+        alternate: fighterArtPath(model, 'idle'),
+        fallback: fighterArtPath(model, 'jab'),
+        sameImage: createFighterArtImage(model, 'idle') === createFighterArtImage(model, 'idle')
+      };
+    })()
+  `, context)
+  assert.equal(result.alternate, 'assets/alternate-idle.webp')
+  assert.equal(result.fallback, 'assets/base-jab.webp')
+  assert.equal(result.sameImage, true)
+})
+
 test('expanded arena camera follows both fighters, respects world edges and preserves the viewport width', () => {
   const context = loadCombat()
   const result = runInContext(`
@@ -45,9 +63,11 @@ test('expanded arena camera follows both fighters, respects world edges and pres
         expanded: arenaWorldWidth({width:1875}, 1100),
         regular: arenaWorldWidth({}, 1100),
         wide: arenaWorldWidth({width:1875}, 1900),
+        inside: followArenaCamera(bounds, 1100, [{x:400},{x:792}], 0, .1, 80),
+        narrow: followArenaCamera(bounds, 850, [{x:400},{x:792}], 125, .1, 105),
         eased: followArenaCamera(bounds, 1100, fighters, 0, .1, 80),
-        right: followArenaCamera(bounds, 1100, fighters, 0, Infinity, 80),
-        left: followArenaCamera(bounds, 1100, [{x:-200},{x:0}], 0, Infinity, 80),
+        right: followArenaCamera(bounds, 1100, [{x:1000},{x:1407.5}], 0, Infinity, 80),
+        left: followArenaCamera(bounds, 1100, [{x:-307.5},{x:0}], 0, Infinity, 80),
         separated: followArenaCamera(bounds, 1100, [{x:-100},{x:840}], 400, .02, 80)
       };
     })())
@@ -56,6 +76,8 @@ test('expanded arena camera follows both fighters, respects world edges and pres
   assert.equal(checks.expanded, 1875)
   assert.equal(checks.regular, 1100)
   assert.equal(checks.wide, 1900)
+  assert.equal(checks.inside, 0)
+  assert.equal(checks.narrow, 125)
   assert.ok(checks.eased > 0 && checks.eased < checks.right)
   assert.equal(checks.right, 387.5)
   assert.equal(checks.left, -387.5)
@@ -79,6 +101,129 @@ test('the viewport stops outward movement at maximum separation without dragging
   assert.equal(result.movingLeft, 0)
   assert.equal(result.movingRight, 940)
   assert.equal(result.regular, 1056)
+})
+
+test('locomotion advances by constrained displacement, reverses phase, preserves phase across clips, and resets on turning', () => {
+  const context = loadCombat()
+  const result = JSON.parse(runInContext(`
+    JSON.stringify((() => {
+      const fighter = {model:fighterRoster[0], hp:125, x:100, lastX:100, y:floor, vy:0, face:1,
+        walkFacing:1, walking:true, walkDirection:1, walkClip:null, walkDistance:null};
+      fighter.x = 118;
+      advanceLocomotion(fighter,1/120);
+      const first = { distance:fighter.walkDistance, ...locomotionFrame(fighter) };
+      fighter.lastX = fighter.x;
+      fighter.walkDirection = -1;
+      fighter.x -= 9;
+      advanceLocomotion(fighter,1/120);
+      const backward = { distance:fighter.walkDistance, ...locomotionFrame(fighter) };
+      fighter.lastX = fighter.x;
+      fighter.running = true;
+      fighter.walkDirection = 1;
+      fighter.x += 30;
+      advanceLocomotion(fighter,1/120);
+      const run = { distance:fighter.walkDistance, ...locomotionFrame(fighter) };
+      fighter.lastX = fighter.x;
+      fighter.running = false;
+      fighter.walkDirection = -1;
+      fighter.x -= 18;
+      advanceLocomotion(fighter,1/120);
+      const walked = { distance:fighter.walkDistance, ...locomotionFrame(fighter) };
+      fighter.lastX = fighter.x;
+      fighter.face = -1;
+      fighter.walkDirection = 1;
+      fighter.x -= 18;
+      advanceLocomotion(fighter,1/120);
+      const turned = { distance:fighter.walkDistance, ...locomotionFrame(fighter) };
+      fighter.walkDirection = 0;
+      for (let i=0;i<16;i++) advanceLocomotion(fighter,1/120);
+      return {first, backward, run, walked, turned, stopped:locomotionFrame(fighter)};
+    })())
+  `, context))
+  assert.equal(result.first.pose, 'walk-settle-2')
+  assert.equal(result.first.distance, 18)
+  assert.equal(result.backward.distance, 9)
+  assert.equal(result.run.distance, 40)
+  assert.equal(result.run.pose, 'run-settle-2')
+  assert.equal(result.walked.distance, 18)
+  assert.deepEqual(result.turned, result.first)
+  assert.equal(result.stopped, null)
+})
+
+test('locomotion samples never snap visual root positions when the animation frame changes', () => {
+  const context = loadCombat()
+  const result = JSON.parse(runInContext(`
+    JSON.stringify((() => {
+      const model = fighterRoster[0];
+      const fighter = {model, hp:125, x:100, lastX:100, y:floor, vy:0, face:1, walkFacing:1, walking:true, walkDirection:1};
+      return [model.walkForward,model.runForward].map(clip => {
+        const samples = clip.frames.map(({distance}) => locomotionFrame({...fighter, walkClip:clip, walkDistance:distance}));
+        const beforeWrap = locomotionFrame({...fighter, walkClip:clip, walkDistance:clip.cycleDistance-1});
+        const afterWrap = locomotionFrame({...fighter, walkClip:clip, walkDistance:1});
+        return {samples, beforeWrap, afterWrap};
+      });
+    })())
+  `, context))
+  assert.deepEqual(result[0].samples.map(sample => sample.pose), Array.from({length:12}, (_, index) => `walk-forward-${index+1}`))
+  assert.deepEqual(result[1].samples.map(sample => sample.pose), Array.from({length:8}, (_, index) => `run-forward-${index+1}`))
+  for (const clip of result) {
+    assert.ok(clip.samples.every(sample => Math.abs(sample.pivot - clip.samples[0].pivot) < .04 && !('offset' in sample)))
+    assert.deepEqual(clip.beforeWrap, clip.afterWrap)
+  }
+})
+
+test('a fighter with an authored retreat clip progresses through its own poses in either facing', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    [1, -1].map(face => {
+      const walkBackward = {cycleDistance: 100, pivot: .5, frames: [
+        {pose: 'walk-backward-1', distance: 0}, {pose: 'walk-backward-2', distance: 50}
+      ]};
+      const model = {...fighterRoster[0], walkBackward};
+      const fighter = {model, hp:125, x:100-50*face, lastX:100, y:floor, vy:0,
+        face, walkFacing:face, walking:true, walkDirection:-1};
+      advanceLocomotion(fighter,1/120);
+      return {pose:locomotionFrame(fighter).pose, distance:fighter.walkDistance,
+        clip:fighter.walkClip === walkBackward};
+    })
+  `, context)
+  for (const sample of result) {
+    assert.equal(sample.pose, 'walk-backward-2')
+    assert.equal(sample.distance, 50)
+    assert.equal(sample.clip, true)
+  }
+})
+
+test('walking and running settle into the stance while blocked, resume immediately, and yield to an attack', () => {
+  const context = loadCombat()
+  const results = JSON.parse(runInContext(`
+    JSON.stringify([false,true].map(running => {
+      const model = fighterRoster[0];
+      const clip = running ? model.runForward : model.walkForward;
+      const fighter = {model,hp:125,x:100,lastX:100,y:floor,vy:0,face:1,walkFacing:1,
+        walking:true,running,walkDirection:1,walkClip:clip,walkDistance:60};
+      const poses=[];
+      for(let i=0;i<24;i++) {
+        advanceLocomotion(fighter,1/120);
+        poses.push(locomotionFrame(fighter)?.pose ?? 'idle');
+      }
+      const stationary = {phase:fighter.walkDistance,transition:fighter.walkTransition};
+      fighter.x += 2;
+      advanceLocomotion(fighter,1/120);
+      const resumed = {phase:fighter.walkDistance,pose:locomotionFrame(fighter)?.pose};
+      fighter.strike = {move:{}};
+      advanceLocomotion(fighter,1/120);
+      return {poses:[...new Set(poses)],stationary,resumed,interrupted:locomotionFrame(fighter)};
+    }))
+  `, context))
+  for (const [index,result] of results.entries()) {
+    const kind = index === 0 ? 'walk' : 'run'
+    assert.deepEqual(result.poses, [`${kind}-settle-1`, `${kind}-settle-2`, 'idle'])
+    assert.deepEqual(result.stationary, {phase:null,transition:null})
+    assert.equal(result.resumed.phase, 2)
+    assert.equal(result.resumed.pose, `${kind}-settle-2`)
+    assert.equal(result.interrupted, null)
+  }
 })
 
 test('every fighter from the game entry point has loadable art and a finisher renderer', () => {
@@ -910,6 +1055,49 @@ test('body collisions keep fighters apart on the ground and allow clear jumps', 
   assert.equal(corner[1], 1056)
   assert.ok(Math.abs((corner[1] - corner[0]) - 92.664) < 1e-9)
   assert.deepEqual(crossing, [540, 520])
+})
+
+test('walking pushes a standing opponent in either direction, but retreat leaves the opponent in place', () => {
+  const context = loadCombat()
+  const result = JSON.parse(runInContext(`
+    const stageBounds = {left:44, right:1056};
+    const left = {model:fighterRoster[0], x:455, lastX:420, y:floor, vy:0, walking:true};
+    const right = {model:fighterRoster[1], x:520, lastX:520, previousTickX:520, hp:125, y:floor, vy:0, walking:false};
+    const fighters = [left,right];
+    const gap = bodyGap(left,right);
+    separateFighters();
+    const fromLeft = [left.x,right.x];
+    const renderedPush = renderLocomotionX(right,.5);
+    const pushedFrameX = fighterFrame(right).x;
+    Object.assign(left,{lastX:left.x,x:left.x-10,walking:true});
+    right.lastX = right.x;
+    separateFighters();
+    const retreatLeft = [left.x,right.x];
+    right.bodyPushed = false;
+    const stoppedFrameX = fighterFrame(right).x;
+    Object.assign(left,{x:420,lastX:420,walking:false});
+    Object.assign(right,{x:485,lastX:520,walking:true});
+    separateFighters();
+    const fromRight = [left.x,right.x];
+    left.lastX = left.x;
+    Object.assign(right,{lastX:right.x,x:right.x+10,walking:true});
+    separateFighters();
+    const retreatRight = [left.x,right.x];
+    Object.assign(left,{x:455,lastX:420,walking:true});
+    Object.assign(right,{x:485,lastX:520,walking:true});
+    separateFighters();
+    JSON.stringify({gap,fromLeft,fromRight,renderedPush,pushedFrameX,stoppedFrameX,retreatLeft,retreatRight,both:[left.x,right.x]});
+  `, context))
+  assert.ok(result.fromLeft[1] > 520)
+  assert.equal(result.renderedPush, (520 + result.fromLeft[1]) / 2)
+  assert.equal(result.pushedFrameX, result.fromLeft[1])
+  assert.equal(result.stoppedFrameX, result.fromLeft[1])
+  assert.ok(result.fromRight[0] < 420)
+  assert.ok(Math.abs(result.fromLeft[1] - result.fromLeft[0] - result.gap) < 1e-8)
+  assert.ok(Math.abs(result.fromRight[1] - result.fromRight[0] - result.gap) < 1e-8)
+  assert.ok(Math.abs((result.both[0]+result.both[1])/2-470)<1e-8)
+  assert.deepEqual(result.retreatLeft, [result.fromLeft[0] - 10, result.fromLeft[1]])
+  assert.deepEqual(result.retreatRight, [result.fromRight[0], result.fromRight[1] + 10])
 })
 
 test('ground collisions separate the front edges of the sprites down to the boots', () => {

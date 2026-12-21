@@ -46,6 +46,22 @@ test('a late frame catches up within a bounded budget and a pause discards fract
   assert.equal(ticks, 25)
 })
 
+test('render interpolation fills the time between fixed steps at a higher refresh rate', () => {
+  const clock = createCombatClock(120)
+  let x = 0
+  let previousX = 0
+  const rendered = []
+  for (let frame = 0; frame < 165; frame++) {
+    clock.advance(1 / 165, () => { previousX = x; x += 2.45 })
+    rendered.push(previousX + (x - previousX) * clock.renderFraction())
+  }
+  for (let i = 2; i < rendered.length; i++) {
+    assert.ok(Math.abs(rendered[i] - rendered[i - 1] - 294 / 165) < 1e-8)
+  }
+  clock.reset()
+  assert.equal(clock.renderFraction(), 0)
+})
+
 test('input edges survive a render frame without a simulation step and are consumed once', () => {
   const first = { direction: -1, commands: [{ key: 'highKick', direction: -1 }], jump: true, backstep: false, throw: true }
   const second = { direction: 0, commands: [{ key: 'lowPunch', direction: 0 }], jump: false, backstep: true, throw: false }
@@ -64,12 +80,24 @@ test('presentation fits proportionally and caps the backing bitmap at 2200 by 10
   for (const [width, height, dpr] of [[1280,720,1], [800,900,1], [1920,1080,1], [2560,1080,1], [3840,2160,1], [1920,1080,2]]) {
     const fit = fitArenaPresentation(width, height, dpr)
     assert.ok(fit.displayWidth <= width + 1e-8 && fit.displayHeight <= height + 1e-8)
-    assert.ok(Math.abs(fit.displayWidth / fit.displayHeight - 1100 / 510) < 1e-10)
-    assert.equal(fit.renderWidth / fit.renderHeight, 1100 / 510)
+    assert.ok(Math.abs(fit.displayWidth / fit.displayHeight - fit.viewWidth / 510) < 1e-10)
+    assert.ok(Math.abs(fit.renderWidth - fit.renderHeight * fit.viewWidth / 510) < 2)
     assert.ok(fit.renderWidth <= 2200 && fit.renderHeight <= 1020)
   }
   const fullHd = fitArenaPresentation(1920, 1080, 1)
   assert.ok(fullHd.renderWidth >= 1920)
+})
+
+test('narrow desktop windows retain the height-based size and resize never requires dragging the fighters together', () => {
+  const desktop = fitArenaPresentation(1600, 1000, 1, 694)
+  const narrow = fitArenaPresentation(1037, 839, 1, 694)
+  assert.equal(desktop.viewWidth, 1100)
+  assert.equal(desktop.displayWidth, 1600)
+  assert.ok(narrow.viewWidth < 900)
+  assert.ok(narrow.displayHeight / 839 > desktop.displayHeight / 1000 - .002)
+  const separated = fitArenaPresentation(1037, 839, 1, 1100)
+  assert.equal(separated.viewWidth, 1100)
+  assert.ok(separated.displayHeight < narrow.displayHeight)
 })
 
 test('the panoramic background covers tall, standard and ultrawide windows without changing its aspect ratio', () => {
@@ -100,4 +128,18 @@ test('the fixed framing preserves space for both fighters and the panoramic scal
     assert.ok(left.position <= center.position && right.position >= center.position)
   }
   assert.equal(fitArenaPresentation(3840,1080,1).displayHeight, 918)
+})
+
+test('the arena floor and fighter positions scroll at the same pixel rate throughout the camera range', () => {
+  for (const [width, height] of [[1037,839], [800,900], [1600,1000], [1920,1080], [3840,1080], [3840,2160]]) {
+    const fit = fitArenaPresentation(width, height, 1)
+    for (const [worldWidth, aspect] of [[1875, 2072 / 564], [1100, 1672 / 941]]) {
+      const viewFraction = fit.viewWidth / worldWidth
+      const left = fitArenaPanorama(width, height, worldWidth, aspect, viewFraction / 2, fit.viewWidth)
+      const right = fitArenaPanorama(width, height, worldWidth, aspect, 1 - viewFraction / 2, fit.viewWidth)
+      const travel = (worldWidth - fit.viewWidth) * fit.displayWidth / fit.viewWidth
+      assert.equal(right.width, left.width)
+      assert.ok(Math.abs((right.position - left.position) * (left.width - width) - travel) < 1e-8)
+    }
+  }
 })

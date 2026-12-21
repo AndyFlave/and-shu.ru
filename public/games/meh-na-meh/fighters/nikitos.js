@@ -8,6 +8,44 @@ registerFighter({
   style: 'Быстрее ходит и выше прыгает. Может оттеснить соперника и оставить на земле облако смрада.',
   specialName: 'Адская икота ×37 · Обоссанный смрад',
   specialPoses: ['hiccup-ready', 'hiccup-gasp', 'hiccup-out', 'hiccup-recoil', 'low-grip-held', 'low-grip-shaken'],
+  walkForward: {
+    cycleDistance: 216, pivot: .508,
+    frames: [
+      { pose: 'walk-forward-1', distance: 0, pivot: .5073 },
+      { pose: 'walk-forward-2', distance: 18, pivot: .5073 },
+      { pose: 'walk-forward-3', distance: 36, pivot: .5083 },
+      { pose: 'walk-forward-4', distance: 54, pivot: .5073 },
+      { pose: 'walk-forward-5', distance: 72, pivot: .5146 },
+      { pose: 'walk-forward-6', distance: 90, pivot: .5167 },
+      { pose: 'walk-forward-7', distance: 108, pivot: .5167 },
+      { pose: 'walk-forward-8', distance: 126, pivot: .5073 },
+      { pose: 'walk-forward-9', distance: 144, pivot: .4979 },
+      { pose: 'walk-forward-10', distance: 162, pivot: .5115 },
+      { pose: 'walk-forward-11', distance: 180, pivot: .4875 },
+      { pose: 'walk-forward-12', distance: 198, pivot: .5125 }
+    ],
+    settle: [
+      { pose: 'walk-settle-1', pivot: .476 },
+      { pose: 'walk-settle-2', pivot: .474 }
+    ]
+  },
+  runForward: {
+    cycleDistance: 240, pivot: .536,
+    frames: [
+      { pose: 'run-forward-1', distance: 0, pivot: .526 },
+      { pose: 'run-forward-2', distance: 30, pivot: .5302 },
+      { pose: 'run-forward-3', distance: 60, pivot: .5292 },
+      { pose: 'run-forward-4', distance: 90, pivot: .5333 },
+      { pose: 'run-forward-5', distance: 120, pivot: .5396 },
+      { pose: 'run-forward-6', distance: 150, pivot: .5417 },
+      { pose: 'run-forward-7', distance: 180, pivot: .5417 },
+      { pose: 'run-forward-8', distance: 210, pivot: .5458 }
+    ],
+    settle: [
+      { pose: 'run-settle-1', pivot: .5417 },
+      { pose: 'run-settle-2', pivot: .5021 }
+    ]
+  },
   grabbedPose: 'hiccup-ready',
   poseRotation: { drive: .22 },
   speed: 294, airSpeed: 412, jump: 1104, width: 23, height: 153, spark: '#ecc783', throwStyle: 'shoulder',

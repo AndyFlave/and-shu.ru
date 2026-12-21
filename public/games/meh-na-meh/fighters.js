@@ -121,9 +121,27 @@ const fighterScale = 1.287;
 /** @type {FighterDefinition[]} */
 const fighterRoster = [];
 
+/**
+ * @param {FighterDefinition} model
+ * @param {string} pose
+ * @param {string} [prefix]
+ */
+function fighterArtPath(model, pose, prefix = model.art ?? model.id) {
+  const variant = model.artVariant === undefined ? undefined : model.artVariants?.[model.artVariant];
+  return variant?.[pose] ?? 'assets/' + prefix + '-' + pose + '.webp';
+}
+
+/** @param {FighterDefinition} fighter */
+function fighterLocomotionClips(fighter) {
+  return [fighter.walkForward, fighter.walkBackward, fighter.runForward].filter(clip => Boolean(clip));
+}
+
 /** @param {FighterDefinition} fighter */
 function registerFighter(fighter) {
   if (fighterRoster.some(({ id }) => id === fighter.id)) throw new Error('Duplicate fighter: ' + fighter.id);
+  if (fighter.artVariant !== undefined && !fighter.artVariants?.[fighter.artVariant]) {
+    throw new Error('Unknown art variant for fighter: ' + fighter.id);
+  }
   for (const key of /** @type {const} */ (['armLengthCm', 'legLengthCm'])) {
     const length = fighter[key];
     if (!Number.isFinite(length) || length <= 0) throw new RangeError('Invalid ' + key + ' for fighter: ' + fighter.id);
@@ -133,6 +151,17 @@ function registerFighter(fighter) {
   }
   if (fighter.grabbedPose && !fighter.specialPoses?.includes(fighter.grabbedPose)) {
     throw new Error('Missing grabbed pose in specialPoses for fighter: ' + fighter.id);
+  }
+  for (const clip of fighterLocomotionClips(fighter)) {
+    if (clip && (!Number.isFinite(clip.cycleDistance) || clip.cycleDistance <= 0 ||
+        !Number.isFinite(clip.pivot) || clip.pivot < 0 || clip.pivot > 1 ||
+        clip.frames.length < 2 || clip.frames[0].distance !== 0 ||
+        clip.frames.some((frame, index) => !Number.isFinite(frame.distance) || frame.distance >= clip.cycleDistance ||
+          (index > 0 && frame.distance <= clip.frames[index - 1].distance) ||
+          (frame.pivot !== undefined && (!Number.isFinite(frame.pivot) || frame.pivot < 0 || frame.pivot > 1))) ||
+        clip.settle?.some(frame => !Number.isFinite(frame.pivot) || frame.pivot < 0 || frame.pivot > 1))) {
+      throw new RangeError('Invalid locomotion clip for fighter: ' + fighter.id);
+    }
   }
   fighterRoster.push(fighter);
 }

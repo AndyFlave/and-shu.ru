@@ -585,6 +585,7 @@ function trackWetAnchorEscape(aim, from, to) {
 }
 
 function moveFighter(fighter, other, input, dt) {
+  fighter.bodyPushed = false;
   if (fighter.wetRitual) return;
   fighter.attackHeld = input.attackHeld;
   fighter.flash = Math.max(0, fighter.flash - dt);
@@ -597,6 +598,7 @@ function moveFighter(fighter, other, input, dt) {
     if (fighter.reaction.age > fighter.reaction.length && !fighter.downed && grounded(fighter)) fighter.reaction = null;
   }
   fighter.walking = false;
+  fighter.walkDirection = 0;
   fighter.movementPose = 1;
   fighter.guard = false;
   fighter.lastX = fighter.x;
@@ -651,6 +653,7 @@ function moveFighter(fighter, other, input, dt) {
       if (stageBounds.maxSeparation !== undefined) fighter.x = clampFighterTravel(fighter.x, other.x, stageBounds);
       if (fighter.running) trackWetAnchorEscape(wetAnchorAim, from, fighter.x);
       fighter.walking = true;
+      fighter.walkDirection = input.direction * fighter.face;
       fighter.stride += dt * (fighter.running ? 23 : wetAnchored ? 3 : 13) * input.direction * fighter.face;
     }
   } else if (!fighter.stun) {
@@ -675,6 +678,64 @@ function moveFighter(fighter, other, input, dt) {
   fighter.x = clampFighterTravel(fighter.x + fighter.knock * dt, other.x, stageBounds);
   if (fighter.walking && fighter.x === fighter.lastX) fighter.movementPose = 0;
   fighter.knock *= Math.exp(-knockDecay * dt);
+}
+
+function beginLocomotionTransition(fighter, clip, mode) {
+  if (!clip?.settle?.length) {
+    fighter.walkTransition = null;
+    return;
+  }
+  const duration = mode === 'start' ? .075 : .12;
+  const previous = fighter.walkTransition;
+  const elapsed = previous?.clip === clip && previous.mode !== mode
+    ? duration * (1 - previous.elapsed / previous.duration) : 0;
+  fighter.walkTransition = { clip, mode, elapsed, duration };
+}
+
+function canAnimateLocomotion(fighter) {
+  return Boolean(fighter.hp && grounded(fighter) && !fighter.wetRitual && !fighter.strike && !fighter.stun &&
+    !fighter.downed && !fighter.guard && !fighter.crouch && !fighter.takeoff && !fighter.landing &&
+    !fighter.throwFrame && !fighter.anchorBind && !fighter.backstep);
+}
+
+function advanceLocomotion(fighter, dt) {
+  const { walkForward, walkBackward, runForward } = fighter.model;
+  if (!walkForward && !walkBackward && !runForward) return;
+  const backward = !fighter.running && fighter.walkDirection < 0 && walkBackward;
+  const clip = fighter.running ? runForward : backward || walkForward;
+  const canAnimate = canAnimateLocomotion(fighter);
+  if (!canAnimate || fighter.walkFacing !== fighter.face) {
+    fighter.walkClip = null;
+    fighter.walkDistance = null;
+    fighter.walkTransition = null;
+    fighter.walkFacing = fighter.face;
+    if (!canAnimate) return;
+  }
+  const travel = (fighter.x - fighter.lastX) * fighter.face;
+  const moving = clip && fighter.walking && fighter.walkDirection &&
+    Math.abs(travel) > .05 && Math.sign(travel) === fighter.walkDirection;
+  const previous = fighter.walkClip;
+  if (moving) {
+    if (!previous) {
+      beginLocomotionTransition(fighter, clip, 'start');
+    } else if (previous !== clip) {
+      fighter.walkDistance = (fighter.walkDistance ?? 0) / previous.cycleDistance * clip.cycleDistance;
+      if (fighter.running || backward || previous === walkBackward) beginLocomotionTransition(fighter, clip, 'start');
+      else beginLocomotionTransition(fighter, previous, 'stop');
+    }
+    fighter.walkClip = clip;
+    const distance = backward ? -travel : travel;
+    fighter.walkDistance = ((fighter.walkDistance ?? 0) + distance + clip.cycleDistance) % clip.cycleDistance;
+  } else {
+    if (previous) beginLocomotionTransition(fighter, previous, 'stop');
+    fighter.walkClip = null;
+    fighter.walkDistance = null;
+    if (fighter.walking) fighter.movementPose = 0;
+  }
+  if (fighter.walkTransition) {
+    fighter.walkTransition.elapsed += dt;
+    if (fighter.walkTransition.elapsed >= fighter.walkTransition.duration) fighter.walkTransition = null;
+  }
 }
 
 function bodyTop(fighter) {
@@ -1043,8 +1104,16 @@ function separateFighters() {
     if (right.walking && right.x < right.lastX) right.movementPose = Math.min(1, clearance / 52);
   }
   if (right.x - left.x >= gap) return;
+  const pushing = !crossing && grounded(left) && grounded(right) &&
+    (left.walking && left.x > left.lastX || right.walking && right.x < right.lastX);
+  const leftX = left.x;
+  const rightX = right.x;
   left.x = clamp((left.x + right.x - gap) / 2, stageBounds.left, stageBounds.right - gap);
   right.x = left.x + gap;
+  if (pushing) {
+    left.bodyPushed = left.x !== leftX;
+    right.bodyPushed = right.x !== rightX;
+  }
 }
 
 function blinkFighter(fighter, strike) {
