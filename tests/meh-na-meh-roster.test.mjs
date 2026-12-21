@@ -8,13 +8,20 @@ const read = path => readFileSync(new URL(path, gameRoot), 'utf8')
 const scripts = [...read('index.html').matchAll(/<script defer src="([^"]+)"/g)].map(([, path]) => path)
 
 function loadRoster(before = 'game.js') {
+  const images = []
   const context = createContext({
-    Image: class { naturalWidth = 100; naturalHeight = 100 },
+    Image: class {
+      naturalWidth = 100
+      naturalHeight = 100
+      constructor() { images.push(this) }
+    },
     matchMedia: () => ({ matches: false }),
   })
   for (const script of scripts.slice(0, scripts.indexOf(before))) {
     runInContext(read(script), context, { filename: script })
   }
+  const sources = runInContext('gameImageSources', context)
+  for (const image of images) image.src = sources.get(image)
   return context
 }
 

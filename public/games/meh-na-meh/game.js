@@ -735,18 +735,10 @@ async function prepareMatchArt(selection, arena) {
     ...Object.values(finaleFriendshipSprites.get(id) ?? {}), ...Object.values(finaleFriendshipResponses.get(id)),
     potFriendSprites.get(id)
   ].filter(Boolean));
-  const background = new Image();
-  background.src = 'assets/' + (arena.background ?? arena.id + '.webp');
+  const background = createGameImage('assets/' + (arena.background ?? arena.id + '.webp'));
   const images = new Set([...poses, ...finishers, ...Object.values(wetChildSprites), ...Object.values(arthurSprites),
     ...Object.values(edProps), ouroborosSprite, ragingArthurSprite, katanaSprite, katanaScabbard, background]);
-  await Promise.all([...images].map(async image => {
-    if (image.complete && !image.naturalWidth) image.src = image.src;
-    try {
-      await image.decode();
-    } catch {
-      throw new Error(image.src.split('/').at(-1));
-    }
-  }));
+  await Promise.all([...images].map(loadGameImage));
   for (const pose of poses) spriteSilhouette(pose);
 }
 
@@ -1752,6 +1744,7 @@ view.stage.style.setProperty('--floor-position', (100 * floor / arenaViewport.he
 populateGuide();
 renderArena(arenas[arenaSlot]);
 resetArena();
+for (const sprites of fighterSprites.values()) loadGameImage(sprites.idle).catch(() => {});
 new ResizeObserver(([entry]) => resizePresentation(entry.contentRect)).observe(view.stage);
 window.addEventListener('resize', () => resizePresentation(view.stage.getBoundingClientRect()));
 requestAnimationFrame(frame);

@@ -3,8 +3,7 @@
 const finaleAnimalPhases = ['ready', 'attack', 'recover'];
 const finaleAnimalSprites = new Map(fighterRoster.map(model => [
   model.id, Object.fromEntries(finaleAnimalPhases.map(phase => {
-    const image = new Image();
-    image.src = 'assets/' + model.id + '-animal-' + phase + '.webp';
+    const image = createGameImage('assets/' + model.id + '-animal-' + phase + '.webp');
     return [phase, image];
   }))
 ]));
@@ -12,8 +11,7 @@ const finaleAnimalSprites = new Map(fighterRoster.map(model => [
 const finaleBabyPhases = ['sit','wave'];
 const finaleBabySprites = new Map(fighterRoster.map(model => [
   model.id, Object.fromEntries(finaleBabyPhases.map(phase => {
-    const image = new Image();
-    image.src = 'assets/' + model.id + '-baby-' + phase + '.webp';
+    const image = createGameImage('assets/' + model.id + '-baby-' + phase + '.webp');
     return [phase,image];
   }))
 ]));
@@ -46,16 +44,14 @@ const newFriendshipPoses = ['friend-prepare', 'friend-give', 'friend-celebrate']
 const newFriendshipFighters = ['nikitos', 'shushun', 'katyukha', 'tanya', 'lyokha', 'sanya'];
 const finaleFriendshipSprites = new Map(fighterRoster.filter(model => newFriendshipFighters.includes(model.id)).map(model => [
   model.id, Object.fromEntries(newFriendshipPoses.map(pose => {
-    const image = new Image();
-    image.src = 'assets/' + (model.art ?? model.id) + '-' + pose + '.webp';
+    const image = createGameImage('assets/' + (model.art ?? model.id) + '-' + pose + '.webp');
     return [pose, image];
   }))
 ]));
 const friendshipResponsePoses = ['friend-react-receive','friend-react-celebrate'];
 const finaleFriendshipResponses = new Map(fighterRoster.map(model => [
   model.id, Object.fromEntries(friendshipResponsePoses.map(pose => {
-    const image = new Image();
-    image.src = 'assets/' + (model.art ?? model.id) + '-' + pose + '.webp';
+    const image = createGameImage('assets/' + (model.art ?? model.id) + '-' + pose + '.webp');
     return [pose,image];
   }))
 ]));

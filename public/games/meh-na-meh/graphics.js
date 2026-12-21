@@ -183,38 +183,29 @@ const lowGripSocket = [.43, .60];
 const fighterSprites = new Map(fighterRoster.map(fighter => [
   fighter.id,
   Object.fromEntries([...commonPoses, ...(fighter.specialPoses ?? [])].map(pose => {
-    const image = new Image();
-    image.src = 'assets/' + (fighter.art ?? fighter.id) + '-' + pose + '.webp';
+    const image = createGameImage('assets/' + (fighter.art ?? fighter.id) + '-' + pose + '.webp');
     return [pose, image];
   }))
 ]));
 const potFriendSprites = new Map(['nikitos','shushun','katyukha','tanya','lyokha','sanya','kosyak','eluardo'].map(id=>{
-  const image=new Image();
-  image.src='assets/'+id+'-friend-back.webp';
+  const image = createGameImage('assets/' + id + '-friend-back.webp');
   return [id,image];
 }));
-const ouroborosSprite = new Image();
-ouroborosSprite.src = 'assets/ouroboros-beast.webp';
+const ouroborosSprite = createGameImage('assets/ouroboros-beast.webp');
 const wetRunFrames = ['run-one', 'run-two', 'run-three', 'run-four'];
 const wetChildSprites = Object.fromEntries([...wetRunFrames, 'high', 'leap', 'crawl', 'rise'].map(pose => {
-  const image = new Image();
-  image.src = 'assets/wet-child-' + pose + '.webp';
+  const image = createGameImage('assets/wet-child-' + pose + '.webp');
   return [pose, image];
 }));
 const arthurSprites = Object.fromEntries(Object.keys(arthurAssists).map(action => {
-  const image = new Image();
-  image.src = 'assets/arthur-' + action + '.webp';
+  const image = createGameImage('assets/arthur-' + action + '.webp');
   return [action, image];
 }));
-const ragingArthurSprite = new Image();
-ragingArthurSprite.src = 'assets/arthur-rage.webp';
-const katanaSprite = new Image();
-katanaSprite.src = 'assets/tanya-katana-weapon.webp';
-const katanaScabbard = new Image();
-katanaScabbard.src = 'assets/tanya-katana-scabbard.webp';
+const ragingArthurSprite = createGameImage('assets/arthur-rage.webp');
+const katanaSprite = createGameImage('assets/tanya-katana-weapon.webp');
+const katanaScabbard = createGameImage('assets/tanya-katana-scabbard.webp');
 const edProps = Object.fromEntries(['bike', 'wood', 'apple', 'tea'].map(name => {
-  const image = new Image();
-  image.src = 'assets/eluardo-prop-' + name + '.webp';
+  const image = createGameImage('assets/eluardo-prop-' + name + '.webp');
   return [name, image];
 }));
 
