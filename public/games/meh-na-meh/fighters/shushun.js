@@ -83,5 +83,19 @@ registerFighter({
     description: 'Шушун перебрасывает уробороса вперёд. Двойной луч из глаз змея сносит соперника.',
     duration: 3.15, beats: [[.19, 'serpent'], [.52, 'serpentFire'], [.87, 'fall']],
     animation: 'serpent'
-  }
+  },
+  alternateFinishers: [
+    { name: 'Болотный пресс', kind: 'Brutality', input: ['down','back','lowKick'],
+      description: 'Шушун валит соперника и дважды обрушивается на него всем весом.',
+      duration: 3.7, beats: [[.26,'trip'],[.49,'swampStomp'],[.71,'swampStomp'],[.86,'land']], animation: 'shuBrutality' },
+    { name: 'Пельмени на двоих', kind: 'Friendship', input: ['back','forward','lowKick'],
+      description: 'Шушун предлагает миску болотных пельменей и показывает большой палец.', line: 'Ну что, ребят, по пельмешке?',
+      duration: 3.8, beats: [[.25,'pick'],[.52,'lock'],[.77,'victory']], animation: 'shuFriendship' },
+    { name: 'Хозяин Уробороса', kind: 'Animality', input: ['back','back','highPunch'],
+      description: 'Шушун становится огромным болотным змеем, бросается вперёд и отбрасывает соперника.',
+      duration: 4.25, beats: [[.15,'animalMorph'],[.40,'animalHiss'],[.61,'heavy'],[.82,'fall']], animation: 'animality' },
+    { name: 'Болотный детсад', kind: 'Babality', input: ['forward','forward','highPunch'],
+      description: 'Шушун взмахивает рукой, превращает соперника в малыша и добродушно машет ему.', line: 'Добро пожаловать в детсад!',
+      duration: 3.8, beats: [[.22,'babyPoof'],[.46,'babyChime'],[.69,'babyGiggle']], animation: 'babality' }
+  ]
 });

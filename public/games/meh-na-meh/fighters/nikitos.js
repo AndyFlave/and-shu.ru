@@ -31,7 +31,7 @@ registerFighter({
     {
       name: 'Обоссанный смрад', input: ['down', 'back', 'lowKick'],
       description: 'Никитос обоссывается. Облако у земли несколько раз ранит того, кто в нём остался.',
-      move: { pose: 'reek', startup: .29, active: .08, recovery: .27, spawn: 'cloud', cooldown: 2.85 }
+      move: { pose: 'reek', startup: .29, active: .08, recovery: .27, spawn: 'cloud', provocation: true, cooldown: 2.85 }
     },
     {
       name: 'Разгон в кожанке', input: ['back', 'forward', 'highKick'],
@@ -57,5 +57,19 @@ registerFighter({
     description: 'Три приступа адской икоты подбрасывают соперника. Последняя волна сносит его с ног.',
     duration: 2.85, beats: [[.24, 'hiccup'], [.41, 'hiccupLow'], [.58, 'hiccup'], [.88, 'fall']],
     animation: 'hiccup'
-  }
+  },
+  alternateFinishers: [
+    { name: 'Разгон до болота', kind: 'Brutality', input: ['down','back','lowKick'],
+      description: 'Никитос вгоняет соперника в серию ударов плечом, сбивает ногой и оставляет в болотном смраде.',
+      duration: 3.3, beats: [[.28,'shag'],[.45,'heavy'],[.63,'trip'],[.83,'fall']], animation: 'nikBrutality' },
+    { name: 'Водички от икоты', kind: 'Friendship', input: ['back','forward','lowKick'],
+      description: 'Никитос протягивает сопернику стакан воды, они чокаются, и икота проходит.', line: 'За встречу!',
+      duration: 3.8, beats: [[.25,'pick'],[.52,'lock'],[.77,'victory']], animation: 'nikFriendship' },
+    { name: 'Болотная жаба', kind: 'Animality', input: ['back','back','highPunch'],
+      description: 'Превращается в огромную болотную жабу, прыгает и сбивает соперника длинным языком.',
+      duration: 4.25, beats: [[.15,'animalMorph'],[.40,'animalCroak'],[.61,'heavy'],[.82,'fall']], animation: 'animality' },
+    { name: 'Икота в колыбели', kind: 'Babality', input: ['forward','forward','highPunch'],
+      description: 'Никитос икает, соперник уменьшается до крошечной версии себя, а Никитос радуется превращению.', line: 'Ик! Вот это детский размер!',
+      duration: 3.8, beats: [[.22,'babyPoof'],[.46,'babyChime'],[.69,'babyGiggle']], animation: 'babality' }
+  ]
 });

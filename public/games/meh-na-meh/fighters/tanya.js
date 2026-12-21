@@ -34,7 +34,7 @@ registerFighter({
       name: 'Мохнатый разворот', input: ['down', 'back', 'highPunch'],
       description: 'Танюха разворачивается, взмахивая волосами и мохнатым плечом. Размах достаёт с расстояния, но оставляет время на блок.',
       move: { pose: 'cast', startup: .28, active: .105, recovery: .33, reach: 158, height: 90, band: 33,
-        damage: 15, force: 287, visual: 'shag', cooldown: .98 }
+        damage: 15, force: 287, visual: 'shag', provocation: true, cooldown: .98 }
     },
     {
       name: 'ГИБДД вызывали?', input: ['back', 'forward', 'highKick'],
@@ -69,5 +69,19 @@ registerFighter({
     description: 'Танюха поднимает соперника за шкирку и швыряет его через арену.',
     duration: 2.72, beats: [[.24, 'shag'], [.5, 'launcher'], [.81, 'fall']],
     animation: 'scruff'
-  }
+  },
+  alternateFinishers: [
+    { name: 'Последний взмах катаны', kind: 'Brutality', input: ['down','back','lowKick'],
+      description: 'Танюха достаёт катану, наносит три размашистых удара и сбивает соперника с ног.',
+      duration: 3.5, beats: [[.29,'katana'],[.46,'katana'],[.64,'heavy'],[.85,'fall']], animation: 'tanBrutality' },
+    { name: 'Сямгинский хоровод', kind: 'Friendship', input: ['forward','forward','lowKick'],
+      description: 'Танюха зовёт соперника станцевать мохнатый народный танец.', line: 'Ну что, потанцуем?',
+      duration: 3.8, beats: [[.25,'pick'],[.52,'lock'],[.77,'victory']], animation: 'tanFriendship' },
+    { name: 'Мохнатая медведица', kind: 'Animality', input: ['back','back','highPunch'],
+      description: 'Танюха превращается в огромную бурую медведицу, встаёт на задние лапы и сбивает соперника ударом.',
+      duration: 4.25, beats: [[.15,'animalMorph'],[.40,'animalGrowl'],[.61,'heavy'],[.82,'fall']], animation: 'animality' },
+    { name: 'Меховая колыбель', kind: 'Babality', input: ['forward','forward','highPunch'],
+      description: 'Танюха взмахивает руками, соперник превращается в малыша, и Танюха приветствует его.', line: 'Ну здравствуй, малыш!',
+      duration: 3.8, beats: [[.22,'babyPoof'],[.46,'babyChime'],[.69,'babyGiggle']], animation: 'babality' }
+  ]
 });

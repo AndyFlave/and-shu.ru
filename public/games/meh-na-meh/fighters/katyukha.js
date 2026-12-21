@@ -76,7 +76,7 @@ registerFighter({
       unavailableMessage: 'Приём работает только против Никитоса',
       description: 'Только против Никитоса. Катюха разворачивается, хватает и ненадолго приподнимает его. Удержание длится 0,32 с. После отпускания у Никитоса 0,84 с сильной дизориентации. Проходит через блок вблизи. Спасают прыжок и отскок.',
       move: { pose: 'grabLow', startup: .285, active: .087, recovery: .17, reach: 82, height: 67, band: 23,
-        damage: 18, force: 72, strongDisorientation: .84, throw: true, grip: true, cooldown: 3.20 }
+        damage: 18, force: 72, strongDisorientation: .84, throw: true, grip: true, provocation: true, cooldown: 3.20 }
     }
   ],
   combos: [
@@ -97,5 +97,19 @@ registerFighter({
     description: 'Катюха поднимает соперника на нитях душ. Артур прыгает, перерезает их, и соперник падает.',
     duration: 3.02, beats: [[.2, 'anchor'], [.55, 'catleap'], [.68, 'catswipe'], [.87, 'fall']],
     animation: 'thread'
-  }
+  },
+  alternateFinishers: [
+    { name: 'Стальной хват', kind: 'Brutality', input: ['down','back','lowKick'],
+      description: 'Катюха в ярости притягивает соперника, дважды бьёт головой и мощно отбрасывает его.',
+      duration: 3.5, beats: [[.2,'anchor'],[.42,'headbutt'],[.61,'headbutt'],[.84,'fall']], animation: 'katBrutality' },
+    { name: 'Артур выбирает дружбу', kind: 'Friendship', input: ['back','forward','lowKick'],
+      description: 'Катюха берёт рыжего Артура на руки, гладит его и дружелюбно машет сопернику.', line: 'Артур всех простил!',
+      duration: 3.8, beats: [[.25,'pick'],[.52,'lock'],[.77,'victory']], animation: 'katFriendship' },
+    { name: 'Тигрица Сямжи', kind: 'Animality', input: ['back','back','highPunch'],
+      description: 'Катюха превращается в рыжую тигрицу, прыгает и сбивает соперника мощной лапой.',
+      duration: 4.25, beats: [[.15,'animalMorph'],[.40,'animalGrowl'],[.61,'heavy'],[.82,'fall']], animation: 'animality' },
+    { name: 'Детсад Сямжи', kind: 'Babality', input: ['forward','forward','highPunch'],
+      description: 'Катюха распускает сияющие нити, соперник становится малышом, а Катюха улыбается с Артуром на руках.', line: 'Вот теперь домой, в Сямжу!',
+      duration: 3.8, beats: [[.22,'babyPoof'],[.46,'babyChime'],[.69,'babyGiggle']], animation: 'babality' }
+  ]
 });

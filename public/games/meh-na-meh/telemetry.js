@@ -1,14 +1,15 @@
 'use strict';
 
 const combatReportVersion = 1;
-const combatRevision = '2026-12-13-combat-release';
+const combatRevision = '2026-12-19-babality';
 const maxRecordedMatches = 40;
 const maxRoundContacts = 1000;
 const combatAttackLabels = {
   highPunch: 'Верхний удар рукой', lowPunch: 'Нижний удар рукой', highKick: 'Верхний удар ногой',
   lowKick: 'Лоу-кик', upper: 'Апперкот с приседа', crouchPunch: 'Прямой с приседа', knee: 'Колено с приседа',
   crouchKick: 'Подсечка с приседа', trip: 'Подножка', throw: 'Бросок', headbutt: 'Удар головой', airPunch: 'Удар рукой в прыжке',
-  airKick: 'Удар ногой в прыжке', flipPunch: 'Удар рукой в сальто', flipKick: 'Удар ногой в сальто'
+  airKick: 'Удар ногой в прыжке', flipPunch: 'Удар рукой в сальто', flipKick: 'Удар ногой в сальто',
+  potCounter: 'Контратака за ириску', backHighKick: 'Вертуха'
 };
 
 function roundHealth(value) {
@@ -23,7 +24,7 @@ function combatMetricsFor(fighter) {
   return {
     fighter: fighter.model.id, name: fighter.model.name, startingHp: fighter.hp,
     damage: 0, hpRemoved: 0, hpLost: 0, healed: 0, hits: 0, blocks: 0, evades: 0, escapes: 0,
-    energy: { run: 0, backstep: 0, combo: 0 },
+    energy: { run: 0, backstep: 0, combo: 0, ability: 0 },
     control: { totalSeconds: 0, longestSeconds: 0, cornerSeconds: 0, byState: {} },
     attacks: {}, combos: {},
     input: { presses: 0, replaced: 0, expired: 0, discarded: 0, peakBuffer: 0 },
@@ -211,13 +212,26 @@ const battleTelemetry = {
     if (this.round.contacts.length < maxRoundContacts) this.round.contacts.push(contact);
     else this.round.droppedContacts++;
   },
+  selfDamage(fighter, before) {
+    if (!this.round) return;
+    const hpRemoved = roundHealth(before - fighter.hp);
+    if (!hpRemoved) return;
+    const stats = this.round.sides[fighter.index];
+    stats.hpLost = roundHealth(stats.hpLost + hpRemoved);
+    stats.selfDamage = roundHealth((stats.selfDamage ?? 0) + hpRemoved);
+    const contact = { time: this.round.elapsedSeconds, source: fighter.index, target: fighter.index,
+      attack: 'drunken-mishap', attempt: null, outcome: 'self', damage: hpRemoved, hpRemoved,
+      before, after: fighter.hp, healed: 0, depth: 1, targetX: fighter.x };
+    if (this.round.contacts.length < maxRoundContacts) this.round.contacts.push(contact);
+    else this.round.droppedContacts++;
+  },
   snapshot(fighters) {
     return {
       schemaVersion: combatReportVersion, combatRevision, droppedMatches: this.droppedMatches,
       matches: this.matches.map(match => ({ ...match, rounds: match.rounds.map(round => {
         const endingHp = round === this.round ? fighters.map(fighter => fighter.hp) : round.endingHp;
-        const hpReconciled = round.sides.every((side, index) =>
-          roundHealth(side.startingHp - side.hpLost + side.healed) === endingHp[index]);
+        const hpReconciled = Boolean(endingHp && round.sides.every((side, index) =>
+          roundHealth(side.startingHp - side.hpLost + side.healed) === endingHp[index]));
         return { ...round, endingHp, hpReconciled };
       }) }))
     };

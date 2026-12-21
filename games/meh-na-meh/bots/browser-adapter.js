@@ -21,7 +21,7 @@ function botProjectedPose(fighter,time,followWalk,strike=fighter.strike) {
   const vy = launches ? -fighter.model.jump : fighter.vy;
   const acceleration = launches ? jumpGravity : gravityFor(fighter);
   const direction = fighter.jumpDirection;
-  const airSpeed = launches ? direction*fighter.model.airSpeed*(direction===-fighter.face?.79:1) : fighter.airX;
+  const airSpeed = launches ? direction*fighter.model.airSpeed*edSpeed(fighter)*kosyakSpeed(fighter)*potSpeed(fighter)*(direction===-fighter.face?.79:1) : fighter.airX;
   const airLeft = airborne ? (Math.sqrt(vy**2+2*acceleration*Math.max(0,floor-fighter.y))-vy)/acceleration : 0;
   const airTime = launches ? time-fighter.takeoff : time;
   const air = Math.min(airTime,airLeft);
@@ -30,7 +30,7 @@ function botProjectedPose(fighter,time,followWalk,strike=fighter.strike) {
   const hurt = Math.max(0,fighter.downed-time);
   const walking = followWalk && fighter.walking && !strike && !airborne;
   const walkTime = walking ? Math.min(time,.28) : 0;
-  const speed = fighter.model.speed * (rageActive(fighter)?fighter.rageMove.speedMultiplier:1);
+  const speed = fighter.model.speed * edSpeed(fighter) * kosyakSpeed(fighter) * potSpeed(fighter) * (rageActive(fighter)?fighter.rageMove.speedMultiplier:1);
   const walkDirection = walking ? Math.sign(fighter.x-(fighter.lastX??fighter.x)) : 0;
   const ankleScale = wetAnklesHeld(fighter) ? wetAnchorWalkScale : 1;
   const walk = walkDirection*walkTime*speed*(fighter.running?1.77:ankleScale);
@@ -117,7 +117,8 @@ function botThreats(actor, rival) {
     if (shot.touched || shot.proneTarget || shot.owner===actor.index || (actor.x-shot.x)*shot.face<0) continue;
     const eta=shot.move.visual==='katana' ? botKatanaContactTime(actor,shot) :
       Math.abs(actor.y-shot.y)>175 ? null : Math.max(0,(Math.abs(actor.x-shot.x)-actor.model.width-8)/shot.move.projectile);
-    if (eta!==null && eta<.62) threats.push({token:shot,eta,level:shot.move.level,projectile:true,kind:shot.move.visual??'projectile'});
+    const arrival=eta===null?null:eta+Math.max(0,shot.delay??0);
+    if (arrival!==null && arrival<.62) threats.push({token:shot,eta:arrival,level:shot.move.level,projectile:true,kind:shot.move.visual??'projectile'});
   }
   for (const hazard of hazards) {
     if (hazard.owner===actor.index || hazard.settled) continue;
@@ -138,6 +139,11 @@ function botThreats(actor, rival) {
         if (eta<.32) threats.push({token:hazard,eta,level:'low',kind:hazard.type});
         break;
       }
+      case 'barBike':
+        if (!hazard.touched && distance<112 && grounded(actor)) {
+          threats.push({token:hazard,eta:Math.max(hazard.wait,(distance-68)/Math.max(1,actor.model.speed),0),level:'low',kind:'barBike'});
+        }
+        break;
       case 'summon': {
         const radius=hazard.radius??31;
         const eta=Math.max(0,(distance-radius-actor.model.width)/254)+(hazard.wait??0);
@@ -192,7 +198,7 @@ function botVisibleRangedRelease(actor,rival) {
   const speed=move.projectile ??
     (move.spawn==='hiccup' ? 740 : move.spawn==='anchor' ? 1120 : move.spawn==='ouroboros' ? serpentSpeed : 0);
   if (!speed || move.level==='high' && actor.crouch) return Infinity;
-  const range=move.spawn==='hiccup' ? hiccupRange : move.projectileToEdge || move.spawn==='anchor' ? canvas.width :
+  const range=move.spawn==='hiccup' ? hiccupRange : move.projectileToEdge || move.spawn==='anchor' ? arenaViewport.width :
     move.projectileRange ?? (move.lob || move.spawn==='ouroboros' ? 485 : 360);
   if (gap>range+42) return Infinity;
   return Math.max(0,move.startup-strike.elapsed)+Math.max(0,gap-54)/speed;
@@ -255,7 +261,7 @@ function botAirDive(actor,dive,targetAt,guardDelay) {
 }
 
 function botJumpAttack(actor,targetAt,dive,allowNormal,guardDelay,canProbe) {
-  const takeoff={...actor,takeoff:.037,jumpDirection:actor.face,knock:0};
+  const takeoff={...actor,takeoff:.037,jumpDirection:actor.face,knock:0,airSpent:false};
   let normal=false;
   for (const time of [.19,.33,.49,.59]) {
     const source=botProjectedPose(takeoff,time,false);
@@ -265,7 +271,31 @@ function botJumpAttack(actor,targetAt,dive,allowNormal,guardDelay,canProbe) {
     normal ||= allowNormal && botContactTime(source,{move:actor.model.moves.flipKick,face:actor.face,elapsed:0},target)!==null;
     if (normal && !dive) break;
   }
+  const spin = actor.model.abilities.find(candidate=>candidate.move.potKick==='air' &&
+    (actor.cooldowns.get(candidate)??0)<=combatTime);
+  if (spin) {
+    // A vertical jump preserves enough separation for the heel to reach a grounded rival on descent.
+    for (const direction of [0, actor.face]) {
+      const start={...takeoff,jumpDirection:direction};
+      for (const fraction of [.65,.73,.81,.88]) {
+        const time=.037+fraction*2*actor.model.jump/jumpGravity;
+        const source=botProjectedPose(start,time,false);
+        const target=timeAhead=>targetAt(time+timeAhead);
+        if (botAirSpin(source,target)!==null) return {dive:false,airSpin:true,direction:direction?'forward':null};
+      }
+    }
+  }
   return normal ? {dive:false} : null;
+}
+
+function botAirSpin(actor,targetAt) {
+  const ability=actor.model.abilities.find(candidate=>candidate.move.potKick==='air' &&
+    (actor.cooldowns.get(candidate)??0)<=combatTime);
+  if (!ability) return null;
+  const motion=potAirSpinMotion(actor,ability.move);
+  if (!motion) return null;
+  return botContactTime({...actor,...motion.flight},
+    {move:{...ability.move,startup:motion.startup},face:actor.face,elapsed:0},targetAt);
 }
 
 function botReplyPlans(actor,rival,readyIn,reaction) {
@@ -303,7 +333,8 @@ function botOpeningRisk(source,strike,deadline,replies) {
 function readBotView(actor,rival,pilot,frame) {
   const gap=Math.abs(actor.x-rival.x);
   const ranging=rageActive(actor);
-  const routes=ranging && actor.rageMove.combos ? [...actor.model.combos,...actor.rageMove.combos] : actor.model.combos;
+  const routes=(ranging && actor.rageMove.combos ? [...actor.model.combos,...actor.rageMove.combos] : actor.model.combos)
+    .filter(route=>combatComboAvailable(actor,route) && kosyakCanPay(actor,route.finish));
   const attacks=Object.fromEntries(botAttackKeys.flatMap(key=>{
     const move=attackMove(actor,key);
     return move ? [[key,move]] : [];
@@ -333,7 +364,7 @@ function readBotView(actor,rival,pilot,frame) {
     rivalDodge:Boolean(rival.backstep>.071 || rival.downed || rival.breakoutPending || rival.escapeUntil>combatTime),
     verticalGap:Math.abs(actor.y-rival.y),
     energy:actor.stamina,hp:actor.hp,remaining,rivalApproaching:approachSpeed>30,
-    exhausted:actor.exhausted,wetAnchored,raging:ranging,damageMultiplier:ranging?actor.rageMove.damageMultiplier:1,
+    exhausted:actor.exhausted,wetAnchored,raging:ranging,damageMultiplier:(ranging?actor.rageMove.damageMultiplier:1)*kosyakPower(actor)*edPower(actor)*potPower(actor),
     assistDamage:Object.fromEntries(Object.entries(arthurAssists).map(([key,move])=>[key,move.damage])),
     room:actor.face>0 ? actor.x-stageBounds.left : stageBounds.right-actor.x,
     ready:grounded(actor) && !actor.strike && !actor.stun && !actor.takeoff && !actor.landing &&
@@ -345,7 +376,8 @@ function readBotView(actor,rival,pilot,frame) {
       !actor.backstep && !actor.takeoff && !actor.landing && !actor.downed && !actor.anchorBind && !actor.wetRitual && !activeThrow,
     options:[],
     strike:actor.strike ? {token:actor.strike,depth:actor.strike.depth,damage:actor.strike.dealt,
-      routes:actor.strike.routes.filter(route=>ranging || !actor.rageMove?.combos?.includes(route)),
+      routes:actor.strike.routes.filter(route=>(ranging || !actor.rageMove?.combos?.includes(route)) &&
+        combatComboAvailable(actor,route) && kosyakCanPay(actor,route.finish)),
       blocked:isContactMove(actor.strike.move) && actor.strike.landed && rival.guardStun && actor.strike.contactResult==='Блок',
       blockedDive:actor.strike.move.swampDive && actor.strike.contactResult==='Блок',
       lowGuard:rival.crouch,
@@ -354,6 +386,8 @@ function readBotView(actor,rival,pilot,frame) {
   };
   const wide=actor.model.abilities.some(({move})=>move.projectile || move.spawn in botHazardRange || move.spawn==='anchor');
   view.preferredMax=Math.max(...Object.values(attacks).map(move=>contactReach(actor.model,move)+width))+(wide?30:0);
+  const spin=actor.model.abilities.find(ability=>ability.move.potKick==='ground');
+  if(spin) view.preferredMax=Math.max(view.preferredMax,spin.move.reach*fighterScale+width*.5);
   const spaceRanges=actor.model.abilities.flatMap(({move})=>{
     if (move.charge) return [245];
     if (move.spawn==='cloud') return [188];
@@ -381,11 +415,12 @@ function readBotView(actor,rival,pilot,frame) {
   view.diveClimbing=Boolean(canDive && actor.vy<0 && floor-actor.y<170 && gap<280);
   let replies;
   function option(move,extra) {
-    const timings=actor.exhausted ? {...move,startup:move.startup*1.24,recovery:move.recovery*1.28} : move;
+    const timed=edMoveTiming(actor,move);
+    const timings=actor.exhausted ? {...timed,startup:timed.startup*1.24,recovery:timed.recovery*1.28} : timed;
     const commandTime=extra.commandTime??0;
     const directions=commandTime ? extra.input.keys.slice(0,-1) : [];
     const steps=directions.reduce((total,key)=>total+(key==='forward'?1:key==='back'?-1:0),0);
-    const walkSpeed=actor.model.speed*(ranging?actor.rageMove.speedMultiplier:1)*(wetAnchored?wetAnchorWalkScale:1);
+    const walkSpeed=actor.model.speed*edSpeed(actor)*kosyakSpeed(actor)*potSpeed(actor)*(ranging?actor.rageMove.speedMultiplier:1)*(wetAnchored?wetAnchorWalkScale:1);
     const source=steps ? {...actor,x:clamp(actor.x+actor.face*steps*walkSpeed*balanceStep,stageBounds.left,stageBounds.right)} : actor;
     const strike={move:timings,face:actor.face,elapsed:-commandTime};
     let contactTime=isContactMove(move) && !move.swampDive ? botContactTime(source,strike,targetAt) : undefined;
@@ -408,14 +443,18 @@ function readBotView(actor,rival,pilot,frame) {
     }
     view.options.push({min:0,max:contactReach(actor.model,move)+width+(move.travel??0)*.68,
       startup:timings.startup,recovery:timings.recovery,travelTime:0,damage:move.damage??0,level:move.level,
-      groundOnly:move.groundOnly,unblockable:move.throw,value:0,contactTime,interruption,...extra});
+      groundOnly:move.groundOnly,unblockable:move.throw,hitsProne:move.hitsProne,value:0,contactTime,interruption,...extra});
   }
-  if (view.airborneAttack && !view.busy && !view.queued && gap<(canDive ? 280 : 210)) {
+  const canSpin=actor.model.abilities.some(candidate=>candidate.move.potKick==='air' &&
+    (actor.cooldowns.get(candidate)??0)<=combatTime);
+  view.spinFlight=canSpin && actor.jumping && !actor.airSpent && floor-actor.y>45;
+  if (view.airborneAttack && !view.busy && !view.queued && gap<(canDive || canSpin ? 280 : 210)) {
     const {moves}=actor.model;
     const face=rivalSide || actor.face;
     view.airContact={
       highPunch:botContactTime(actor,{move:actor.roll?moves.flipPunch:moves.airPunch,face,elapsed:0},targetAt),
-      highKick:botContactTime(actor,{move:actor.roll?moves.flipKick:moves.airKick,face,elapsed:0},targetAt)
+      highKick:botContactTime(actor,{move:actor.roll?moves.flipKick:moves.airKick,face,elapsed:0},targetAt),
+      backHighKick:botAirSpin({...actor,face},targetAt)
     };
     if (canDive) view.airDive=botAirDive(actor,dive,targetAt,guardDelay);
   }
@@ -426,6 +465,22 @@ function readBotView(actor,rival,pilot,frame) {
       Math.abs(actor.x-zone.x)<botCloudArea.radius+actor.model.width*fighterScale+6);
   }
   if (view.ready && !wetAnchored) view.cloudExit=botCloudExit(actor,rival);
+  if(actor.strike?.connected && rival.stun && !rival.breakoutPending && !actor.stun && actor.stamina>=potCancelEnergy && !actor.exhausted){
+    const current=actor.strike;
+    const follow=actor.model.abilities.find(ability=>
+      ((current.move.potRap&&ability.move.potKick==='ground')||(current.move.potLinkSetup&&ability.move.potSlap)) &&
+      potAbilityAvailable(actor,ability.move) && (actor.cooldowns.get(ability)??0)<=combatTime);
+    if(follow&&!rivalAir&&gap<185){
+      view.specialFollowUp={token:current,input:{keys:follow.input,spacing:2}};
+    }
+  }
+  const taunt=actor.model.abilities.find(ability=>ability.move.spawn==='potTaunt' && (actor.cooldowns.get(ability)??0)<=combatTime);
+  if(taunt&&view.ready&&!view.queued&&threat&&!threat.projectile&&!rivalAir&&gap<=potCounterRange+30){
+    const commandTime=(taunt.input.length-1)*2*balanceStep;
+    if(threat.eta>=taunt.move.startup+commandTime+.04&&threat.eta<=.58){
+      view.counterTaunt={keys:taunt.input,spacing:2};
+    }
+  }
   if (!view.ready || view.queued || view.rivalHidden) return view;
   const bot=pilot.fightingBot;
   if (!wetAnchored && !view.turning && !rivalAir && !view.rivalDown && time>=(bot?.nextJump??0)) {
@@ -445,6 +500,7 @@ function readBotView(actor,rival,pilot,frame) {
     }
     const allowNormal=rivalRecovery>.23 || view.rivalCrouch;
     const opening=allowNormal || rival.stun>.14 || view.rivalApproaching ||
+      canSpin && !rivalAir && !rival.guard && !threat && gap>150 ||
       canDive && gap>=180 && gap<=268 && !rival.guard && !threat;
     if (time>=Math.max(bot?.nextAction??0,bot?.nextJumpAttack??0) && !view.cornerJump && !view.rivalDodge && !view.blockRecovery &&
         gap>bodyGap(actor,rival)+8 && gap<268 && (!threat || threat.eta>.29) && opening) {
@@ -497,11 +553,46 @@ function readBotView(actor,rival,pilot,frame) {
   }
   for (const ability of actor.model.abilities) {
     if (ability.move.airOnly || wetAnchored && ability.move.swampDive || (ability.onlyAgainst && rival.model.id!==ability.onlyAgainst) ||
-        (actor.cooldowns.get(ability)??0)>combatTime) continue;
-    const move=ability.move;
+        (actor.cooldowns.get(ability)??0)>combatTime || !kosyakCanPay(actor,ability.move) ||
+        ability.move.staminaCost>actor.stamina || !potAbilityAvailable(actor,ability.move)) continue;
+    const move=edPrepareAbility(actor,ability.move);
     const special={id:ability.name,family:'special',
       commandTime:(ability.input.length-1)*3*balanceStep,input:{keys:ability.input,spacing:3}};
-    if (move.spawn==='rage' && !ranging && actor.rageCharge>=move.damageThreshold) {
+    if(move.spawn==='potMemory'){
+      const vulnerable=(rival.drunk?.meter??0)>=28 || (rival.rageCharge??0)>=18 ||
+        rageActive(rival)||edTeaActive(rival)||potRageActive(rival);
+      if(vulnerable&&!rivalAir&&!view.rivalGuard&&gap>=100&&gap<=potMemoryRange&&!threat){
+        option(move,{...special,min:100,max:potMemoryRange,damage:0,value:28,ranged:true});
+      }
+    }else if(move.spawn==='potTaunt'){
+      const visibleAttack=threat && !threat.projectile && threat.eta>=.27 && threat.eta<=.58;
+      const bait=!threat&&(view.rivalApproaching&&gap<178||gap<140&&!view.rivalGuard&&rivalRecovery<.12);
+      if(!rivalAir&&!rival.downed&&gap<=200&&(visibleAttack||bait)){
+        option(move,{...special,min:75,max:200,damage:0,value:visibleAttack?24:19,ranged:true});
+      }
+    }else if(move.spawn==='potBan'){
+      if(!potRageActive(actor)&&gap>=235&&!view.rivalApproaching&&Math.min(threat?.eta??Infinity,rangedRelease)>.56){
+        option(move,{...special,min:235,max:900,damage:0,value:25,ranged:true,unblockable:true});
+      }
+    }else if(move.potKick==='ground'||move.potKick==='low'){
+      option(move,{...special,value:4});
+    }else if(move.potSlap){
+      option(move,{...special,damage:move.damage*(potLightBuild(rival.model)?1.25:1)});
+    }else if (move.spawn==='edTea') {
+      if (!edTeaActive(actor) && gap>=230 && (!threat || threat.eta>.48)) {
+        option(move,{...special,min:230,max:900,damage:0,value:38,ranged:true,unblockable:true});
+      }
+    } else if (move.spawn==='kosyakDrink') {
+      if (actor.drunk.meter<70 && gap>=240 && (!threat || threat.eta>.45)) {
+        option(move,{...special,min:240,max:900,damage:0,value:38,ranged:true,unblockable:true});
+      }
+    } else if (move.spawn==='kosyakShout') {
+      if (rival.strike?.move.provocation || rival.provocationUntil>combatTime || rival.model.provocativeCostume) {
+        option(move,{...special,min:0,max:900,damage:0,value:35,ranged:true,unblockable:true});
+      }
+    } else if (move.spawn==='kosyakPuddle') {
+      if (gap<220 && !rivalAir && !rival.downed) option(move,{...special,min:0,max:220,damage:4,value:12,ranged:true});
+    } else if (move.spawn==='rage' && !ranging && actor.rageCharge>=move.damageThreshold) {
       option(move,{...special,rage:true,min:111,max:stageBounds.right-stageBounds.left});
     } else if (move.spawn==='blink') {
       option(move,{...special,reposition:true,min:88,max:move.distance});
@@ -585,7 +676,7 @@ function readBotView(actor,rival,pilot,frame) {
       }
     } else if (move.projectile) {
       const range=move.projectileToEdge ? stageBounds.right-stageBounds.left : move.projectileRange??350;
-      option(move,{...special,min:112,max:range,ranged:true,
+      option(move,{...special,min:112,max:range,ranged:true,damage:move.visual==='apple'?move.damage*3:move.damage,
         travelTime:Math.max(0,gap-45)/move.projectile});
     } else if (move.swampDive) {
       const opening=view.rivalCrouch || rivalRecovery>.18 || rival.stun>.14 ||
@@ -594,7 +685,7 @@ function readBotView(actor,rival,pilot,frame) {
         option(move,{...special,landingCommitment:true,value:0});
       }
     } else if (!move.spawn) {
-      option(move,{...special,value:move.launch||move.knockdown?4:0});
+      option(move,{...special,value:move.edProneFollow&&view.rivalDown?18:move.launch||move.knockdown?4:0});
     }
   }
   return view;
@@ -625,7 +716,10 @@ function smartBalanceDecide(actor,rival,pilot,frame) {
   const commands={...balanceButtons,headbutt:xbox.rt};
   while (pilot.keys.length && pilot.keys[0].frame<=frame) {
     const {key}=pilot.keys.shift();
-    if (key==='forward'||key==='back') move(key==='forward'?actor.face:-actor.face);
+    if (key==='backHighKick') {
+      move(-actor.face);
+      buttons[xbox.y]=true;
+    } else if (key==='forward'||key==='back') move(key==='forward'?actor.face:-actor.face);
     else if (key==='up'||key==='down') directions[key]=true;
     else if (commands[key]!==undefined) buttons[commands[key]]=true;
   }
@@ -636,7 +730,9 @@ function smartBalanceDecide(actor,rival,pilot,frame) {
       charge.started=true;
       const held=actor.strike.heldCharge??0;
       const incoming=Math.min(view.threat?.eta??Infinity,view.rangedRelease);
-      if (actor.strike.chargeReady || held>=charge.hold || held>=.17 && incoming+.05<charge.hold-held) pilot.charge=null;
+      if (actor.strike.chargeReady ||
+          held>=charge.hold ||
+          held>=.17 && incoming+.05<charge.hold-held) pilot.charge=null;
       else buttons[commands[charge.key]]=true;
     } else if (charge.started || frame>=charge.expires) {
       pilot.charge=null;

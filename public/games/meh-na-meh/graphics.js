@@ -25,6 +25,56 @@ function ellipse(ctx, color, x, y, wide, tall) {
   ctx.fill();
 }
 
+function drawEdProp(ctx, name, x, y, width, verticalScale = 1) {
+  const image = edProps[name];
+  if (!image?.naturalWidth) return;
+  const height = width * image.naturalHeight / image.naturalWidth * verticalScale;
+  ctx.drawImage(image, x - width / 2, y - height / 2, width, height);
+}
+
+function drawEdHalo(ctx, x, y) {
+  ctx.save();
+  ctx.strokeStyle = '#ffdb83';
+  ctx.lineWidth = 2.7;
+  ctx.shadowColor = '#ffcf68';
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.ellipse(x, y, 20, 6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawEdGrapple(ctx, grab, viewportLeft) {
+  const { source, target } = grab.hit;
+  const progress = grab.elapsed / grab.style.time;
+  ctx.save();
+  if (grab.wedding) {
+    const curtain = easeGrapple((progress - .15) / .16) * (1 - easeGrapple((progress - .62) / .22));
+    ctx.fillStyle = 'rgba(7,6,9,' + curtain * .94 + ')';
+    ctx.fillRect(viewportLeft, 0, arenaViewport.width, arenaViewport.height);
+    if (curtain > .52) {
+      ctx.globalAlpha = curtain;
+      ctx.fillStyle = '#e9dcb6';
+      ctx.font = 'bold 22px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('За сараем…', viewportLeft + arenaViewport.width / 2, floor - 205);
+    }
+  } else {
+    const hand = posePoint(source, [.69, .43]);
+    const body = posePoint(target, [.49, .43]);
+    if (hand && body) {
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#b28a5c';
+      ctx.beginPath();
+      ctx.moveTo(hand.x, hand.y);
+      ctx.quadraticCurveTo((hand.x + body.x) / 2, Math.max(hand.y, body.y) + 10, body.x, body.y);
+      ctx.ellipse(body.x, body.y, 26, 10, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 const spritePoses = {
   idle: .50, guard: .49, jab: .42, kick: .27, cast: .43,
   'body-punch': .43, 'low-kick': .24, 'crouch-punch': .50, 'crouch-knee': .45, 'crouch-kick': .38,
@@ -42,8 +92,86 @@ const spritePoses = {
   'katana-swing': .4699, 'katana-raise': .4484, 'katana-chop': .4744, 'katana-cut': .4986,
   'prone-rest': .52, 'prone-compress': .52, 'prone-twist': .52, 'swamp-plant': .50, 'swamp-rebound': .50,
   anchor: .43, verdict: .38, scruff: .40, shoulder: .50, stone: .45, clipboard: .45,
-  blink: .50, microphone: .44
+  blink: .50, microphone: .44,
+  'bottle-windup': .50, 'bottle-swing': .37, 'bottle-recover': .50,
+  'point-shout': .37, drink: .50, 'puddle-fall': .48, 'puddle-prone': .50,
+  'bottle-rise': .42, 'hangover-hook': .42,
+  'spine-draw': .51, 'spine-swing': .35, 'spine-turn': .65,
+  'tea-drink': .51, 'tea-reveal': .49, 'rope-coil': .43, 'rope-cast': .31, 'rope-pull': .39,
+  'wood-toss': .46, 'apple-toss': .45, 'tea-sit': .49, 'wedding-return': .50,
+  'bike-mount': .44, 'bike-ram': .44, 'bike-skid': .48,
+  'memory-wipe': .50, 'taunt-turn': .50, 'taunt-back': .50,
+  'coach-windup': .37, 'coach-slap': .45, 'coach-recover': .53,
+  headphones: .50, 'headphones-lost': .50, 'pot-rage': .50, 'rap-charge': .4872,
+  candy: .50, 'friendly-turn': .50,
+  'spin-ground-1': 0.4839,
+  'spin-ground-2': 0.4839,
+  'spin-ground-3': 0.4764,
+  'spin-ground-4': 0.4201,
+  'spin-ground-5': 0.255,
+  'spin-ground-6': 0.2295,
+  'spin-ground-7': 0.3306,
+  'spin-ground-8': 0.4921,
+  'spin-air-1': 0.5164,
+  'spin-air-2': 0.4779,
+  'spin-air-3': 0.6312,
+  'spin-air-4': 0.5527,
+  'spin-air-5': 0.2982,
+  'spin-air-6': 0.3333,
+  'spin-air-7': 0.5274,
+  'spin-air-8': 0.4946,
+  'spin-low-1': 0.4768,
+  'spin-low-2': 0.498,
+  'spin-low-3': 0.3952,
+  'spin-low-4': 0.2936,
+  'spin-low-5': 0.4457,
+  'spin-low-6': 0.5609,
+  'spin-rush-hit': 0.2449,
+  'spin-rush-recover': 0.3808
 };
+const potKickFrames = {
+  ground: { windup: ['spin-ground-1','spin-ground-2','spin-ground-3','spin-ground-4'],
+    hit: 'spin-ground-5', recover: ['spin-ground-6','spin-ground-7','spin-ground-8'] },
+  air: { windup: ['spin-air-2','spin-air-3','spin-air-4'],
+    hit: 'spin-air-5', recover: ['spin-air-6','spin-air-7'] },
+  low: { windup: ['spin-low-1','spin-low-2','spin-low-3'],
+    hit: 'spin-low-4', recover: ['spin-low-5','spin-low-6'] },
+  rush: { windup: ['rap-charge','spin-ground-4'],
+    hit: 'spin-rush-hit', recover: ['spin-rush-recover','spin-ground-8'] }
+};
+const potKickContactPoints = {
+  'spin-ground-5': [[0.6782,0.2687],[0.9653,0.2445]],
+  'spin-air-5': [[0.6892,0.4622],[0.9574,0.3625]],
+  'spin-low-4': [[0.6802,0.6594],[0.9642,0.6377]],
+  'spin-rush-hit': [[0.6641,0.3241],[0.9697,0.2911]]
+};
+
+function kickSequencePose(poses, progress) {
+  return poses[Math.min(poses.length - 1, Math.max(0, Math.floor(progress * poses.length)))];
+}
+
+function potKickPose(strike) {
+  const {move, elapsed} = strike;
+  const frames = potKickFrames[move.potKick];
+  if (elapsed < move.startup) return kickSequencePose(frames.windup, elapsed / move.startup);
+  if (elapsed < move.startup + move.active) return frames.hit;
+  return kickSequencePose(frames.recover, (elapsed - move.startup - move.active) / move.recovery);
+}
+
+function potKickHitbox(fighter, strike) {
+  const activeStrike = { ...strike, elapsed: strike.move.startup + Math.min(.01, strike.move.active / 2) };
+  const view = fighterFrame({ ...fighter, strike: activeStrike });
+  const points = potKickContactPoints[view?.pose];
+  if (!points) return null;
+  const contact = points.map(([u, v]) => framePoint(view, u, v));
+  const pad = 10 * fighterScale;
+  return {
+    left: Math.min(...contact.map(point => point.x)) - pad,
+    right: Math.max(...contact.map(point => point.x)) + pad,
+    top: Math.min(...contact.map(point => point.y)) - pad,
+    bottom: Math.max(...contact.map(point => point.y)) + pad
+  };
+}
 const commonPoses = ['idle', 'guard', 'jab', 'kick', 'cast', 'hook', 'sweep', 'tuck', 'land',
   'block-stand', 'block-crouch', 'hit-back', 'hit-air', 'upper', 'trip',
   'body-punch', 'low-kick', 'crouch-punch', 'crouch-knee', 'crouch-kick', 'trip-windup', 'guard-high', 'guard-low', 'throw-grab',
@@ -60,6 +188,11 @@ const fighterSprites = new Map(fighterRoster.map(fighter => [
     return [pose, image];
   }))
 ]));
+const potFriendSprites = new Map(['nikitos','shushun','katyukha','tanya','lyokha','sanya','kosyak','eluardo'].map(id=>{
+  const image=new Image();
+  image.src='assets/'+id+'-friend-back.webp';
+  return [id,image];
+}));
 const ouroborosSprite = new Image();
 ouroborosSprite.src = 'assets/ouroboros-beast.webp';
 const wetRunFrames = ['run-one', 'run-two', 'run-three', 'run-four'];
@@ -79,8 +212,40 @@ const katanaSprite = new Image();
 katanaSprite.src = 'assets/tanya-katana-weapon.webp';
 const katanaScabbard = new Image();
 katanaScabbard.src = 'assets/tanya-katana-scabbard.webp';
+const edProps = Object.fromEntries(['bike', 'wood', 'apple', 'tea'].map(name => {
+  const image = new Image();
+  image.src = 'assets/eluardo-prop-' + name + '.webp';
+  return [name, image];
+}));
 
 function abilityPose(strike) {
+  const pose = strike.move.pose;
+  const phase = strikePhase(strike);
+  if (strike.move.potKick) return potKickPose(strike);
+  if (pose === 'coach-slap') return phase === 'startup' ? 'coach-windup' : phase === 'active' ? 'coach-slap' : 'coach-recover';
+  if (pose === 'taunt-back') return phase === 'startup' && strike.elapsed < strike.move.startup * .55 ? 'taunt-turn' : 'taunt-back';
+  if (pose === 'headphones') return phase === 'startup' ? 'headphones' : phase === 'active' ? 'headphones-lost' : 'pot-rage';
+  if (pose === 'memory-wipe') return pose;
+  if (pose === 'spine-swing' || pose === 'spine-turn') {
+    if (phase === 'startup') return pose === 'spine-turn' ? 'spine-turn' : 'spine-draw';
+    return phase === 'active' ? 'spine-swing' : strike.elapsed < strike.move.startup + strike.move.active + .10 ? 'spine-turn' : 'spine-draw';
+  }
+  if (pose === 'tea-drink') return phase === 'recovery' ? 'tea-reveal' : 'tea-drink';
+  if (pose === 'rope-cast' || pose === 'rope-pull') return phase === 'startup' ? 'rope-coil' : pose;
+  if (pose === 'bike-ram' || pose === 'bike-skid') {
+    return phase === 'startup' ? 'bike-mount' : phase === 'active' ? pose :
+      strike.elapsed < strike.move.startup + strike.move.active + .13 ? 'bike-skid' : 'land';
+  }
+  if (pose === 'wood-toss' || pose === 'apple-toss') {
+    return phase === 'startup' ? 'tea-reveal' : phase === 'active' ? pose : 'idle';
+  }
+  if (strike.move.pose === 'bottle-swing') {
+    const phase = strikePhase(strike);
+    return phase === 'startup' ? 'bottle-windup' : phase === 'active' ? 'bottle-swing' : 'bottle-recover';
+  }
+  if (['point-shout','drink','puddle-fall','bottle-rise','hangover-hook'].includes(strike.move.pose)) {
+    return strike.move.pose;
+  }
   if (strike.move.pose === 'grabLow' && strike.elapsed >= strike.move.startup * .82 &&
       strike.elapsed < strike.move.startup + strike.move.active) return lowGripPose(strike.face);
   if (strike.move.pose === 'spit-up' || (strike.spitAt !== undefined &&
@@ -130,11 +295,11 @@ function strikeTransition(fighter, phase) {
   const braced = grounded(fighter) && (windingUp ? progress >= .38 : progress < .44);
   if (move.pose === 'trip') {
     const pose = windingUp ? (progress >= .28 ? 'trip-windup' : null) : progress < .46 ? 'crouch-kick' : 'guard';
-    return { pose, angle: reducedMotion.matches ? 0 : bend * .13 };
+    return { pose, angle: bend * .13 };
   }
   return {
     pose: braced ? (low ? 'guard' : 'block-stand') : null,
-    angle: reducedMotion.matches ? 0 : bend * weight * (windingUp ? .12 : .14)
+    angle: bend * weight * (windingUp ? .12 : .14)
   };
 }
 
@@ -159,6 +324,8 @@ function fighterFrame(fighter, staggerTime = null) {
   const followThroughTime = contactPhase === 'recovery' ? Math.min(.058, strike.move.recovery * .20) : 0;
   const followThrough = followThroughTime > recoveryAge && !fighter.jumping;
   let pose = fighter.takeoff || fighter.landing ? 'land' : tucked ? 'tuck' : fighter.crouch ? 'guard' : 'idle';
+  if (fighter.takeoff && model.id === 'potekha') pose = 'spin-air-1';
+  if (fighter.landing && fighter.potLandingUntil > combatTime) pose = 'spin-air-8';
   const delivery = strike && (contactPhase ? contactPhase === 'active' || followThrough :
     strike.elapsed > strike.move.startup * .62 &&
     strike.elapsed < strike.move.startup + strike.move.active + strike.move.recovery * .36);
@@ -168,6 +335,9 @@ function fighterFrame(fighter, staggerTime = null) {
   if (staggerTime !== null) pose = 'hit-back';
   else if (throwFrame) pose = sprites[throwFrame.pose]?.naturalWidth ? throwFrame.pose :
     (throwFrame.held ? 'hit-air' : 'throw-grab');
+  else if (kosyakInPuddle(fighter)) pose = 'puddle-prone';
+  else if (fighter.drunk?.mishapUntil && fighter.drunk.mishapUntil > combatTime && strike) pose = 'hit-back';
+  else if (!strike && !fighter.stun && !fallen && fighter.forgotUntil && fighter.forgotUntil > combatTime) pose = 'tea-reveal';
   else if (fallen && proneRecoil < .18) pose = proneRecoil < .086 ? 'prone-compress' : 'prone-twist';
   else if (fallen && sprites[floorPose]?.naturalWidth) pose = floorPose;
   else if (headbutt) {
@@ -204,7 +374,7 @@ function fighterFrame(fighter, staggerTime = null) {
   const step = moving ? Math.abs(stride) * 2 : 0;
   const released = pose === 'hit-air' && !fighter.downed && !grounded(fighter) ? reaction?.releasePose : null;
   const recoiling = pose === 'hit-back' || pose === 'hit-air' || reaction?.kind === 'grabbed';
-  const onFloor = pose.startsWith('prone-');
+  const onFloor = pose.startsWith('prone-') || pose === 'puddle-prone';
   const face = throwFrame?.face ?? released?.face ??
     (onFloor && reaction ? reaction.from : recoiling && reaction ? -reaction.from : strike?.face ?? fighter.face);
   const swordPose = katana?.pose === pose;
@@ -245,7 +415,7 @@ function fighterFrame(fighter, staggerTime = null) {
   else if (pose === 'hit-back') {
     angle = (reaction?.finisher ? -.22 : -.055) * (reaction ? Math.max(0, 1 - reaction.age / reaction.length) : 1);
   }
-  else if (tucked && !delivery && fighter.roll && !reducedMotion.matches) {
+  else if (tucked && !delivery && fighter.roll) {
     const turn = clamp((jumpProgress - .14) / .70, 0, 1);
     const pivot = height * .50;
     angle = fighter.roll * face * Math.PI * 2 * turn * turn * (3 - 2 * turn);
@@ -253,13 +423,13 @@ function fighterFrame(fighter, staggerTime = null) {
     y += (Math.cos(angle) - 1) * pivot;
   }
   else if (delivery && strike.move.pose === 'upper') angle = -.045;
-  else if (pose === 'low-grip-shaken' && !reducedMotion.matches) {
+  else if (pose === 'low-grip-shaken') {
     angle = .085 * (easeGrapple(reaction.age / .13) - .8 * easeGrapple((reaction.age - .23) / .32));
   }
   else if (delivery && strike.move.pose === 'hook') angle = .075;
   else if (delivery && strike.move.pose === 'drive') angle = model.poseRotation?.drive ?? -.12;
   else if (delivery && strike.move.pose === 'verdict') angle = .10;
-  else if (delivery && strike.move.pose === 'trip' && !reducedMotion.matches) {
+  else if (delivery && strike.move.pose === 'trip') {
     angle = .06 * clamp((strike.elapsed - strike.move.startup) / strike.move.active, 0, 1);
   }
   else if (delivery && fighter.jumping && pose === 'crouch-kick') angle = .12;
@@ -273,7 +443,7 @@ function fighterFrame(fighter, staggerTime = null) {
   if (followThrough && !special && !headbutt) {
     const recoil = clamp(recoveryAge / followThroughTime, 0, 1);
     x -= face * (1 + recoil * 8);
-    angle += reducedMotion.matches ? 0 : recoil * .075;
+    angle += recoil * .075;
   }
   const view = { frame, pose, x, y, face, angle, width, height, drawX: -width * spritePoses[pose], drawY: 3 - height,
     katana: katana?.pose === pose ? katana : null };
@@ -438,17 +608,56 @@ function drawFighter(ctx, fighter, mirror, staggerTime = null, handOnly = false)
   const blade = heldKatana(view);
   drawScabbard(ctx, fighter, view);
   if (blade?.behind) drawHeldKatana(ctx, blade);
-  if (rageActive(fighter)) {
+  if (rageActive(fighter) || kosyakFury(fighter) || potRageActive(fighter)) {
     ctx.shadowColor = '#f47143';
     ctx.shadowBlur = 17;
+  }
+  else if (edTeaActive(fighter)) {
+    ctx.shadowColor = '#f9d984';
+    ctx.shadowBlur = 17;
+  }
+  else if (fighter.drunk?.meter >= drunkThreshold) {
+    ctx.shadowColor = '#e6b15c';
+    ctx.shadowBlur = 7;
   }
   if (fighter.flash > 0 && !fighter.throwFrame && !fighter.guard && fighter.reaction?.kind !== 'guard') {
     filters.push('brightness(' + (1 + .23 * clamp(fighter.flash / .12, 0, 1)) + ')');
   }
   if (fighter.swampPoison) filters.push('sepia(.20)', 'saturate(1.12)');
+  if (fighter.hangoverUntil && fighter.hangoverUntil > combatTime) filters.push('blur(.8px)', 'saturate(.7)');
   if (mirror && fighter.index === 1) filters.push('hue-rotate(35deg)', 'saturate(.76)');
   if (filters.length) ctx.filter = filters.join(' ');
   ctx.drawImage(view.frame, view.drawX, view.drawY, view.width, view.height);
+  if (fighter.strike && strikePhase(fighter.strike) === 'startup' &&
+      ['wood-toss','apple-toss'].includes(fighter.strike.move.pose)) {
+    const wood = fighter.strike.move.pose === 'wood-toss';
+    drawEdProp(ctx, wood ? 'wood' : 'apple', view.drawX + view.width * .76,
+      view.drawY + view.height * .38, wood ? 45 : 17);
+  }
+  if (fighter.strike?.combo && strikePhase(fighter.strike) === 'active' &&
+      ['wood','apple'].includes(fighter.strike.move.visual)) {
+    const wood = fighter.strike.move.visual === 'wood';
+    drawEdProp(ctx, fighter.strike.move.visual, view.drawX + view.width * .91,
+      view.drawY + view.height * .34, wood ? 47 : 20);
+  }
+  if (edTeaActive(fighter)) {
+    ctx.shadowBlur = 0;
+    drawEdHalo(ctx, 0, view.drawY - 5);
+    if (['idle','guard','tea-reveal','tea-drink','block-stand'].includes(view.pose)) {
+      ctx.shadowColor = '#ffe5a0';
+      ctx.shadowBlur = 9;
+      ellipse(ctx, '#fff0bd', view.drawX + view.width * .64, view.drawY + view.height * .12, 2.4, 1.7);
+      ctx.shadowBlur = 0;
+    }
+  }
+  if (fighter.edRope) {
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#b28b5b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, -view.height * .57, 25, 9, -.06, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   if (blade && !blade.behind) {
     drawHeldKatana(ctx, blade);
     ctx.save();
@@ -479,6 +688,25 @@ function drawFighter(ctx, fighter, mirror, staggerTime = null, handOnly = false)
     ctx.stroke();
     ellipse(ctx, '#fff1bb', 24, view.drawY - 9, 2.5, 2.5);
   }
+  ctx.restore();
+}
+
+
+function drawPotHeadphones(ctx,x,y,angle) {
+  ctx.save();ctx.translate(x,y);ctx.rotate(angle);
+  ctx.strokeStyle='#293038';ctx.lineWidth=4;
+  ctx.beginPath();ctx.arc(0,1,13,Math.PI,0);ctx.stroke();
+  ellipse(ctx,'#151c25',-12,5,4.7,8);
+  ellipse(ctx,'#151c25',12,5,4.7,8);
+  ctx.fillStyle='#bd7653';ctx.fillRect(-14,1,3,7);ctx.fillRect(11,1,3,7);ctx.restore();
+}
+
+function drawPotCandy(ctx,x,y,angle=0) {
+  ctx.save();ctx.translate(x,y);ctx.rotate(angle);
+  shape(ctx,'#c68b45',[[-13,-6],[-5,-2],[-5,2],[-13,6]]);
+  shape(ctx,'#c68b45',[[13,-6],[5,-2],[5,2],[13,6]]);
+  ellipse(ctx,'#e7ab59',0,0,7,5);
+  ellipse(ctx,'#f8d9a1',-1,-1,3,1.7);
   ctx.restore();
 }
 
@@ -834,6 +1062,17 @@ function drawHazard(ctx, hazard, clock, fighters) {
   ctx.translate(hazard.x, hazard.y);
   if (hazard.type === 'hiccup') {
     drawHiccupWave(ctx, hazard);
+  } else if (hazard.type === 'barBike') {
+    ctx.globalAlpha = Math.min(1, hazard.life / .35);
+    ctx.scale(hazard.face, 1);
+    ctx.rotate(.10);
+    drawEdProp(ctx, 'bike', 0, -25, 152, .63);
+  } else if (hazard.type === 'beerPuddle') {
+    ctx.globalAlpha = Math.min(1, hazard.life / .6);
+    const radius = hazard.radius * Math.min(1, hazard.age / .18);
+    ellipse(ctx, '#6d401db5', 0, 0, radius, 10);
+    ellipse(ctx, '#b57837c7', 0, -2, radius * .86, 6);
+    for(let i=0;i<9;i++)ellipse(ctx,'#efc985bb',(i-4)*radius/5,Math.sin(i*1.7)*3,3+i%3,1.4);
   } else if (hazard.type === 'cloud') {
     ctx.globalAlpha = Math.min(1, hazard.life / .48);
     ellipse(ctx, '#a18f409b', 0, 0, hazard.radius, 8);
@@ -863,7 +1102,7 @@ function drawHazard(ctx, hazard, clock, fighters) {
   ctx.restore();
 }
 
-function drawCollisionBoxes(ctx, fighters, effects) {
+function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.left) {
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1.4;
@@ -902,7 +1141,7 @@ function drawCollisionBoxes(ctx, fighters, effects) {
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'center';
     const labelWidth = ctx.measureText(label).width + 12;
-    const center = clamp((attack.left + attack.right) / 2, arenaBounds.left + labelWidth / 2, arenaBounds.right - labelWidth / 2);
+    const center = clamp((attack.left + attack.right) / 2, viewportLeft + labelWidth / 2, viewportLeft + arenaViewport.width - labelWidth / 2);
     const top = Math.max(16, Math.min(attack.top, bodyTop(fighter) - 24));
     ctx.fillStyle = '#121713e8';
     ctx.fillRect(center - labelWidth / 2, top - 16, labelWidth, 15);
@@ -920,23 +1159,24 @@ function drawCollisionBoxes(ctx, fighters, effects) {
   ctx.restore();
 }
 
-function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, clock, snowing, finale = null, showCollisionBoxes = false) {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects, clock, snowing, finale = null, showCollisionBoxes = false,
+  viewportLeft = typeof cameraLeft === 'number' ? cameraLeft : arenaBounds.left) {
+  ctx.clearRect(0, 0, viewport.width, viewport.height);
   ctx.save();
   if (reducedMotion.matches) clock = 0;
   if (snowing) {
     for (const flake of snow) {
-      const x = (flake.x * canvas.width / baseArenaWidth + clock * flake.speed * .72) % canvas.width;
-      const y = (flake.y + clock * flake.speed) % canvas.height;
+      const x = (flake.x * viewport.width / baseArenaWidth + clock * flake.speed * .72) % viewport.width;
+      const y = (flake.y + clock * flake.speed) % viewport.height;
       ctx.fillStyle = '#d8ebe0';
       ctx.globalAlpha = flake.alpha;
       ctx.fillRect(Math.floor(x), Math.floor(y), flake.size, flake.size);
     }
   }
   ctx.globalAlpha = 1;
-  ctx.translate(-arenaBounds.left, 0);
+  ctx.translate(-viewportLeft, 0);
   if (finale?.executing) {
-    drawFatality(ctx, fighters, floor, finale);
+    drawFatality(ctx, fighters, floor, finale, viewportLeft);
     ctx.restore();
     return;
   }
@@ -964,6 +1204,8 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     grabInProgress || firstHolding ? [fighters[1], fighters[0]] : fighters;
   for (const fighter of order) {
     if (fighter.wetRitual) continue;
+    if (grab?.wedding && fighter === grab.hit.target && grab.elapsed / grab.style.time > .66 &&
+        grab.elapsed / grab.style.time < .87) continue;
     drawFighter(ctx, fighter, mirror, finale && fighter.index !== finale.winner ? finale.elapsed : null);
     if (mirror && fighter.hp) {
       ctx.fillStyle = fighter.index ? '#a1d9cf' : '#ebcb79';
@@ -973,6 +1215,7 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     }
   }
   if (grab?.showHands) drawFighter(ctx, grab.hit.source, mirror, null, true);
+  if (grab?.edGrapple) drawEdGrapple(ctx, grab, viewportLeft);
   for (const hazard of hazards) {
     if (hazard.type !== 'wetAnchor' || !hazard.holding) continue;
     const target = fighters[1 - hazard.owner];
@@ -983,6 +1226,7 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     if (fighter.strike?.move.visual === 'shag') drawShagArc(ctx, fighter);
   }
   for (const shot of projectiles) {
+    if (shot.delay > 0) continue;
     ctx.save();
     ctx.translate(shot.x, shot.y);
     ctx.scale(shot.face, 1);
@@ -993,6 +1237,9 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
       drawKatana(ctx);
     } else if (shot.move.visual === 'rule') {
       drawRuleWave(ctx, shot);
+    } else if (shot.move.visual === 'wood' || shot.move.visual === 'apple') {
+      ctx.rotate((shot.move.visual === 'wood' ? .9 : 6) * shot.elapsed);
+      drawEdProp(ctx, shot.move.visual, 0, 0, shot.move.visual === 'wood' ? 55 : 22);
     } else {
       shape(ctx, '#344c39ad', [[-58, 12], [-40, 4], [-27, 8], [-15, 0], [-2, 4], [4, -14], [18, -9], [24, 7], [11, 13]]);
       shape(ctx, shot.color, [[-31, 8], [-10, 4], [-1, -6], [8, -15], [20, -8], [26, 3], [15, -3], [6, 8]]);
@@ -1001,6 +1248,24 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     ctx.restore();
   }
   for (const effect of effects) {
+    if (effect.potMemoryWave) {
+      ctx.save();
+      const progress=1-effect.life/.35;
+      ctx.globalAlpha=(1-progress)*.72;
+      ctx.strokeStyle='#c4e5f7';ctx.lineWidth=2;
+      for(let index=0;index<4;index++){
+        const x=effect.x+effect.face*potMemoryRange* Math.max(0,progress-index*.12);
+        ctx.beginPath();ctx.ellipse(x,effect.y,11+index*3,45+index*4,0,0,Math.PI*2);ctx.stroke();
+      }
+      ctx.restore();
+      continue;
+    }
+    if (effect.potHeadphones) {
+      const progress=1-effect.life/.55;
+      ctx.save();ctx.globalAlpha=Math.max(0,1-progress);
+      drawPotHeadphones(ctx,effect.x+effect.face*120*progress,effect.y-80*progress,progress*3);
+      ctx.restore();continue;
+    }
     if (effect.wetTrail) {
       ctx.save();
       const progress = 1 - effect.life / .24;
@@ -1042,6 +1307,15 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
         ctx.translate(x, y);
         drawAnchor(ctx, { x, y, face, life, settled: true }, source, clock);
         ctx.restore();
+      }
+      continue;
+    }
+    if (effect.bottleShards) {
+      const progress = 1 - effect.life / .32;
+      ctx.globalAlpha = 1 - progress;
+      for (let i=0;i<10;i++) {
+        ctx.fillStyle = i%2 ? '#f5ccb1' : '#bad3b2';
+        ctx.fillRect(effect.x + (i-5)*22*progress, effect.y - Math.sin(Math.PI*progress)*(12+i*3), 4, 3);
       }
       continue;
     }
@@ -1115,6 +1389,6 @@ function drawFight(ctx, canvas, floor, fighters, projectiles, hazards, effects, 
     }
     if (effect.guard) ellipse(ctx, '#eaf7eb85', effect.x, effect.y, 13, 17);
   }
-  if (showCollisionBoxes) drawCollisionBoxes(ctx, fighters, effects);
+  if (showCollisionBoxes) drawCollisionBoxes(ctx, fighters, effects, viewportLeft);
   ctx.restore();
 }

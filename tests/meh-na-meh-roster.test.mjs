@@ -28,15 +28,69 @@ function loadCombat() {
   return context
 }
 
+test('expanded arena camera follows both fighters, respects world edges and preserves the viewport width', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    JSON.stringify((() => {
+      const bounds = {left:-387.5,right:1487.5};
+      const fighters = [{x:1000},{x:1200}];
+      return {
+        expanded: arenaWorldWidth({width:1875}, 1100),
+        regular: arenaWorldWidth({}, 1100),
+        wide: arenaWorldWidth({width:1875}, 1900),
+        eased: followArenaCamera(bounds, 1100, fighters, 0, .1, 80),
+        right: followArenaCamera(bounds, 1100, fighters, 0, Infinity, 80),
+        left: followArenaCamera(bounds, 1100, [{x:-200},{x:0}], 0, Infinity, 80),
+        separated: followArenaCamera(bounds, 1100, [{x:-100},{x:840}], 400, .02, 80)
+      };
+    })())
+  `, context)
+  const checks = JSON.parse(result)
+  assert.equal(checks.expanded, 1875)
+  assert.equal(checks.regular, 1100)
+  assert.equal(checks.wide, 1900)
+  assert.ok(checks.eased > 0 && checks.eased < checks.right)
+  assert.equal(checks.right, 387.5)
+  assert.equal(checks.left, -387.5)
+  assert.equal(checks.separated, -180)
+})
+
+test('the viewport stops outward movement at maximum separation without dragging a stationary opponent', () => {
+  const context = loadCombat()
+  const result = JSON.parse(runInContext(`
+    JSON.stringify((() => {
+      const bounds = {left:-343.5,right:1443.5,maxSeparation:940};
+      const fighters = [{index:0,x:0},{index:1,x:1020}];
+      keepFightersInView(fighters, [0,930], bounds);
+      return {positions:fighters.map(fighter=>fighter.x),
+        movingLeft:clampFighterTravel(-100,940,bounds),
+        movingRight:clampFighterTravel(1500,0,bounds),
+        regular:clampFighterTravel(1200,0,{left:44,right:1056})};
+    })())
+  `, context))
+  assert.deepEqual(result.positions, [0, 940])
+  assert.equal(result.movingLeft, 0)
+  assert.equal(result.movingRight, 940)
+  assert.equal(result.regular, 1056)
+})
+
 test('every fighter from the game entry point has loadable art and a finisher renderer', () => {
   const context = loadRoster()
   const roster = runInContext('fighterRoster', context)
   const fighterSprites = runInContext('fighterSprites', context)
   const wetChildSprites = runInContext('wetChildSprites', context)
+  const potFriendSprites = runInContext('potFriendSprites', context)
+  for (const sprite of potFriendSprites.values()) {
+    assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing friend sprite: ' + sprite.src)
+  }
   for (const sprite of Object.values(wetChildSprites)) {
     assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing sprite: ' + sprite.src)
   }
   const finishers = runInContext('finishers', context)
+  const animalSprites = runInContext('finaleAnimalSprites', context)
+  const babySprites = runInContext('finaleBabySprites', context)
+  const friendshipSprites = runInContext('finaleFriendshipSprites', context)
+  const friendshipResponses = runInContext('finaleFriendshipResponses', context)
   const profiles = scripts.filter(path => path.startsWith('fighters/'))
   assert.ok(roster.length >= 2)
   assert.equal(roster.length, profiles.length)
@@ -50,10 +104,236 @@ test('every fighter from the game entry point has loadable art and a finisher re
     const finisher = finishers[fighter.id]
     assert.equal(typeof finisher.draw, 'function', fighter.id)
     assert.equal(finisher.name, fighter.finisher.name)
+    const options = runInContext('finisherOptions', context)(fighter)
+    assert.deepEqual(Array.from(options, option => option.kind ?? 'Fatality').sort(),
+      ['Animality','Babality','Brutality','Fatality','Friendship'])
+    assert.equal(new Set(options.map(option => option.input.join('|'))).size,5)
+    assert.ok(options.every(option => typeof option.draw === 'function'))
+    for (const sprite of Object.values(animalSprites.get(fighter.id))) {
+      assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing Animality sprite: '+sprite.src)
+    }
+    for (const sprite of Object.values(babySprites.get(fighter.id))) {
+      assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing Babality sprite: '+sprite.src)
+    }
+    for (const sprite of Object.values(friendshipSprites.get(fighter.id) ?? {})) {
+      assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing Friendship sprite: '+sprite.src)
+    }
+    for (const sprite of Object.values(friendshipResponses.get(fighter.id))) {
+      assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing Friendship response: '+sprite.src)
+    }
     for (const ability of fighter.abilities) {
       if (ability.onlyAgainst) assert.ok(roster.some(other => other.id === ability.onlyAgainst))
     }
   }
+})
+
+test('Potekha memory wipe clears temporary buffs and prevents meter gain for one second', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    const model = fighterRoster.find(fighter=>fighter.id==='kosyak');
+    const target = {model, drunk:createDrunkState(model), rageCharge:60, rageUntil:3, teaUntil:4, potRageUntil:2, potTauntUntil:2};
+    changeDrunkMeter(target,90);
+    target.drunk.furyUntil=3;
+    potForget(target);
+    const wiped={meter:target.drunk.meter,fury:kosyakFury(target),tea:edTeaActive(target),rage:potRageActive(target),
+      taunt:potTauntActive(target),charge:target.rageCharge,canDrink:potAbilityAvailable(target,model.abilities.at(-1).move)};
+    changeDrunkMeter(target,30);
+    const locked=target.drunk.meter;
+    combatTime=1;
+    changeDrunkMeter(target,30);
+    JSON.stringify({wiped,locked,restored:target.drunk.meter,canDrink:potAbilityAvailable(target,model.abilities.at(-1).move)});
+  `, context)
+  assert.deepEqual(JSON.parse(result),{wiped:{meter:0,fury:false,tea:false,rage:false,taunt:false,charge:0,canDrink:false},
+    locked:0,restored:30,canDrink:true})
+})
+
+test('Potekha coach strike bonuses depend on build and his music ban only prevents the rap charge', () => {
+  const context = loadCombat()
+  const result=runInContext(`
+    let combatTime=0;
+    const model=fighterRoster.find(fighter=>fighter.id==='potekha');
+    const actor={model,potRageUntil:4,potMusicUntil:5.5,potTauntUntil:.95};
+    const lean={model:fighterRoster.find(fighter=>fighter.id==='eluardo')};
+    const heavy={model:fighterRoster.find(fighter=>fighter.id==='shushun')};
+    const move=model.abilities.find(ability=>ability.move.potSlap).move;
+    const rap=model.abilities.find(ability=>ability.move.potRap).move;
+    const storm=model.abilities.find(ability=>ability.move.potKick==='ground').move;
+    const initial={lean:potPower(actor,move,lean),heavy:potPower(actor,move,heavy),speed:potSpeed(actor),
+      rap:potAbilityAvailable(actor,rap),storm:potAbilityAvailable(actor,storm),resist:potIncomingDamage(actor,move)};
+    combatTime=5.5;
+    JSON.stringify({initial,after:potPower(actor,move,lean),rap:potAbilityAvailable(actor,rap),resist:potIncomingDamage(actor,move)});
+  `,context)
+  const checks=JSON.parse(result)
+  assert.ok(Math.abs(checks.initial.lean-1.475)<1e-9)
+  assert.equal(checks.initial.heavy,1.18)
+  assert.equal(checks.initial.speed,1.10)
+  assert.equal(checks.initial.rap,false)
+  assert.equal(checks.initial.storm,true)
+  assert.equal(checks.initial.resist,.60)
+  assert.equal(checks.after,1.25)
+  assert.equal(checks.rap,true)
+  assert.equal(checks.resist,1)
+})
+
+test('Potekha back plus high kick selects the ground or aerial spin and preserves a queued two-kick series', () => {
+  const context = loadCombat()
+  const checks=JSON.parse(runInContext(`
+    const combatTime=1;
+    const floorFighter = fighterRoster.find(fighter=>fighter.id==='potekha');
+    const make = face => ({model:floorFighter,face,index:0,y:floor,vy:0,buffer:[],commands:[],cooldowns:new Map()});
+    const press = (fighter, direction=0) => recordCombatInput(fighter,{direction,commands:[{key:'highKick'}]});
+    JSON.stringify([-1,1].map(face=>{
+      const ground=make(face);
+      press(ground,-face);
+      const groundMove=ground.buffer[0].ability.move;
+      const air=make(face);
+      Object.assign(air,{y:floor-100,vy:380,jumping:true});
+      press(air,-face);
+      const airMove=air.buffer[0].ability.move;
+      const flight=potAirSpinMotion(air,airMove);
+      Object.assign(air,flight.flight);
+      const repeated=potAirSpinMotion(air,airMove);
+      const combo=make(face);
+      press(combo);press(combo);press(combo,-face);
+      return {ground:groundMove.potKick,air:airMove.potKick,direction:Math.sign(flight.flight.airX),
+        repeated:repeated===null,combo:combo.buffer.map(attack=>[attack.key,Boolean(attack.comboOnly)])};
+    }));
+  `, context))
+  assert.deepEqual(checks,[-1,1].map(direction=>({ground:'ground',air:'air',direction,repeated:true,
+    combo:[['highKick',false],['highKick',true],['backHighKick',true]]})))
+})
+
+test('Eluardo tea is temporary, multiplies combat power and unlocks only his tea combo', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    const showLines = () => {};
+    const playSound = () => {};
+    const model = fighterRoster.find(fighter => fighter.id === 'eluardo');
+    const fighter = { model, index:0 };
+    const route = model.combos.find(combo => combo.teaOnly);
+    const before = combatComboAvailable(fighter, route);
+    edDrinkTea(fighter);
+    const active = combatComboAvailable(fighter, route);
+    const power = edPower(fighter);
+    const speed = edSpeed(fighter);
+    const move = edStartMove(fighter,{startup:.2,recovery:.4});
+    combatTime = 4.5;
+    advanceEdState(fighter);
+    fighter.weddingUntil = combatTime + 3;
+    JSON.stringify({before,active,power,speed,move,after:combatComboAvailable(fighter,route),
+      forgotten:fighter.forgotUntil>combatTime, slowed:edSpeed(fighter)});
+  `, context)
+  const checks=JSON.parse(result)
+  assert.equal(checks.before,false)
+  assert.equal(checks.active,true)
+  assert.equal(checks.power,1.22)
+  assert.equal(checks.speed,1.12)
+  assert.equal(checks.move.startup,.17600000000000002)
+  assert.equal(checks.after,false)
+  assert.equal(checks.forgotten,true)
+  assert.equal(checks.slowed,.75)
+})
+
+test('Eluardo bike obstacle hits once after its warning and EX rope ticks expire', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    const hazard = {wait:.32,touched:false,life:3,x:100,owner:0,face:1};
+    const target = {x:100,y:floor,vy:0,edRope:{owner:0,face:1,ticks:3,next:.5}};
+    const hits=[];
+    moveBikeObstacle(hazard,target,.2,hits);
+    const before=hits.length;
+    moveBikeObstacle(hazard,target,.2,hits);
+    moveBikeObstacle(hazard,target,.2,hits);
+    for (const time of [.5,1,1.5,2]) {
+      combatTime=time;
+      advanceEdRope(target,hits);
+    }
+    JSON.stringify({before,hits:hits.map(hit=>hit.move.damage),touched:hazard.touched,expired:target.edRope===null});
+  `, context)
+  assert.deepEqual(JSON.parse(result),{before:0,hits:[5,2,2,2],touched:true,expired:true})
+})
+
+test('Kosyak variants, meter spending and airborne bottle follow-up use the same combat state', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    Math.random = () => .5;
+    const model = fighterRoster.find(fighter => fighter.id === 'kosyak');
+    const fighter = { model, drunk: createDrunkState(model), jumping: true, airSpent: true };
+    const sober = kosyakPower(fighter);
+    changeDrunkMeter(fighter, 90);
+    const high = kosyakPower(fighter);
+    const burn = model.abilities.find(ability => ability.move.meterCost).move;
+    fighter.drunk.airBottles = 1;
+    const second = kosyakCanAirBottle(fighter, burn);
+    changeDrunkMeter(fighter, -burn.meterCost);
+    JSON.stringify({ initial: model.drunkVariants.map((_, index) => createDrunkState(model,index).meter),
+      sober, high, second, meter: fighter.drunk.meter, buff: fighter.drunk.buff,
+      options: finisherOptions(model).map(option => [option.name, typeof option.draw]) })
+  `, context)
+  const checks = JSON.parse(result)
+  assert.deepEqual(checks.initial, [12, 65, 18])
+  assert.ok(checks.high > checks.sober)
+  assert.equal(checks.second, true)
+  assert.equal(checks.meter, 65)
+  assert.equal(checks.buff, null)
+  assert.equal(checks.options.length, 5)
+  assert.ok(checks.options.every(([, draw]) => draw === 'function'))
+})
+
+test('Kosyak shout requires a provocation, armor absorbs once and low attacks are resisted only in a puddle', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 1;
+    const effects = [];
+    const showLines = () => {};
+    const playSound = () => {};
+    const model = fighterRoster.find(fighter => fighter.id === 'kosyak');
+    const fighter = { index:0, model, hp:125, x:400, y:floor, strike:{}, drunk:createDrunkState(model,2) };
+    const rival = { model:fighterRoster[0] };
+    const strike = { move:{spawn:'kosyakShout'} };
+    kosyakAbilityEffect(fighter,strike,rival);
+    const neutral = kosyakFury(fighter);
+    rival.strike = {move:{provocation:true}};
+    kosyakAbilityEffect(fighter,strike,rival);
+    const fury = kosyakFury(fighter);
+    changeDrunkMeter(fighter,100);
+    const first = kosyakArmor(fighter,{damage:5},false);
+    const second = kosyakArmor(fighter,{damage:5},false);
+    const regular = kosyakIncomingDamage(fighter,{level:'low'});
+    fighter.downed = .8;fighter.drunk.puddleUntil = combatTime+.8;
+    const puddle = kosyakIncomingDamage(fighter,{level:'low'});
+    JSON.stringify({neutral,fury,first,second,regular,puddle})
+  `, context)
+  const checks = JSON.parse(result)
+  assert.equal(checks.neutral, false)
+  assert.equal(checks.fury, true)
+  assert.equal(checks.first, true)
+  assert.equal(checks.second, false)
+  assert.ok(checks.puddle < checks.regular * .2)
+})
+
+test('a drunken mishap is accounted for as the fighter’s self damage', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const fighters = [
+      {index:0,model:fighterRoster.at(-1),hp:125},
+      {index:1,model:fighterRoster[0],hp:125}
+    ];
+    battleTelemetry.enabled=true;
+    battleTelemetry.beginMatch({arena:'kvartira'},true);
+    battleTelemetry.beginRound(1,fighters,{},true,1100);
+    fighters[0].hp=121.4;
+    battleTelemetry.selfDamage(fighters[0],125);
+    JSON.stringify(battleTelemetry.snapshot(fighters).matches[0].rounds[0]);
+  `, context)
+  const round = JSON.parse(result)
+  assert.equal(round.sides[0].selfDamage, 3.6)
+  assert.equal(round.sides[1].damage, 0)
+  assert.equal(round.hpReconciled, true)
 })
 
 test('registration rejects duplicate ids and invalid combo buttons', () => {
@@ -446,6 +726,34 @@ test('a rotated silhouette rejects a contact in the empty corner of its enclosin
     });
   `, context)
   assert.deepEqual(JSON.parse(results), {pose:'assets/nikitos-tuck.webp', angle:true, middle:true, hitsInCorners:0})
+})
+
+test('motion preferences do not change the combat pose or its rotated silhouette', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const model = fighterRoster[0];
+    const base = {model, hp:125, x:550, y:floor, vy:0, face:1};
+    const move = model.moves.highPunch;
+    const fighters = [
+      {...base, y:floor-100, vy:-10, jumping:true, roll:1, airTime:(2*model.jump/jumpGravity)*.32},
+      {...base, strike:{move, elapsed:move.startup*.75, face:1}},
+      {...base, strike:{move, elapsed:move.startup+move.active+.01, face:1}}
+    ];
+    const capture = preference => {
+      reducedMotion.matches = preference;
+      return fighters.map(fighter=>{
+        const view = fighterFrame(fighter);
+        const row = {left:.15, right:.85, top:.45, bottom:.53};
+        spriteSilhouettes.set(view.frame, {rows:[row], bounds:row});
+        const {left,right,top,bottom} = hurtbox(fighter);
+        return {pose:view.pose,angle:view.angle,left,right,top,bottom};
+      });
+    };
+    JSON.stringify({normal:capture(false), reduced:capture(true)});
+  `, context)
+  const { normal, reduced } = JSON.parse(result)
+  assert.ok(normal.every(view => view.angle !== 0))
+  assert.deepEqual(reduced, normal)
 })
 
 test('infinite HP preserves hit reactions and prevents a lethal hit from using a revival', () => {

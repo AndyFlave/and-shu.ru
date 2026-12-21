@@ -37,7 +37,7 @@ function botComboValue(view, route, depth, dealt) {
   let damage = dealt;
   for (let index=depth;index<route.input.length;index++) {
     const key = route.input[index];
-    const base = view.attacks[key]?.damage ?? 8;
+    const base = view.attacks[key === 'backHighKick' ? 'highKick' : key]?.damage ?? 8;
     const finish = index===route.input.length-1 ? route.finish?.damage : undefined;
     const assist = view.assistDamage[route.catSteps?.[index+1]];
     const scaled=Math.round((finish??assist??base)*botComboDamageScale[index]);
@@ -119,7 +119,7 @@ function botJump(bot, view, direction, escape=null) {
   bot.nextAction=view.time+.36;
   bot.escapeJump=escape;
   bot.crossingFrom=escape==='corner' ? view.rivalSide : 0;
-  return {keys:[direction,'up'],spacing:0,cancel:true};
+  return {keys:direction ? [direction,'up'] : ['up'],spacing:0,cancel:true};
 }
 
 function botAttackScore(view, bot, move, guardPattern) {
@@ -171,6 +171,7 @@ function decideFightingBot(bot, view) {
   if (!view.inFlight) {
     bot.escapeJump=null;
     bot.jumpForDive=false;
+    bot.jumpForSpin=false;
   }
   if (view.cloudExit && (view.threat?.kind==='cloud' || !view.threat || view.threat.eta>.16)) {
     if (view.cloudExit.walk) {
@@ -186,6 +187,10 @@ function decideFightingBot(bot, view) {
     bot.lastBlockedDive=strike.token;
     bot.nextAirProbe=Math.max(bot.nextAirProbe,view.time+6);
   }
+  if (view.counterTaunt && view.time>=bot.nextAction) {
+    bot.nextAction=view.time+.24;
+    return view.counterTaunt;
+  }
   const defense=botDefend(bot,view);
   if (defense) return defense;
   const escape=view.wetAnchorEscape;
@@ -198,11 +203,16 @@ function decideFightingBot(bot, view) {
     if (escape.jump && view.time>=bot.nextJump) return botJump(bot,view,escape.jump,'wetAnchor');
   }
   if (view.rivalHidden) return {};
+  if (view.specialFollowUp && !view.queued && bot.sentLink!==view.specialFollowUp.token) {
+    bot.sentLink=view.specialFollowUp.token;
+    return view.specialFollowUp.input;
+  }
   const followUp=botFollowUp(bot,view);
   if (followUp) return followUp;
   if (view.airContact && !bot.crossingFrom && !view.cloudCovered) {
     const options=Object.entries(view.airContact).filter(([,eta])=>eta!==null)
       .sort(([a,etaA],[b,etaB])=>etaA-etaB+
+        (Number(b === 'backHighKick') - Number(a === 'backHighKick')) * .055 +
         (botRepetition(bot.attacks,a,'air',view.time)-botRepetition(bot.attacks,b,'air',view.time))*.006);
     const dive=view.airDive;
     const canProbe=dive && (bot.jumpForDive || !options.length) && view.time>=bot.nextAirProbe;
@@ -214,6 +224,14 @@ function decideFightingBot(bot, view) {
       return {keys:dive.keys,spacing:2};
     }
     if (bot.jumpForDive && view.diveClimbing && !view.threat) return {};
+    if (bot.jumpForSpin && view.spinFlight && !view.threat) {
+      const spinEta=view.airContact.backHighKick;
+      if (spinEta!=null) {
+        rememberBotChoice(bot.attacks,'backHighKick','air',view.time);
+        return {keys:['backHighKick']};
+      }
+      return {};
+    }
     if (options.length) {
       const [[key]]=options;
       rememberBotChoice(bot.attacks,key,'air',view.time);
@@ -287,10 +305,12 @@ function decideFightingBot(bot, view) {
     const jump=view.jumpAttack;
     if (jump && actionReady && time>=bot.nextJump && time>=bot.nextJumpAttack && !incoming && !view.blockRecovery &&
         (jump.dive ? jump.punish || time>=bot.nextAirProbe && (!best || (best.move.contactTime??1)>.16 && best.score<12)
+          : jump.airSpin ? !quickPunish && (!best || best.score<5 || rivalCrouch)
           : !best || best.score<4 || rivalRecovery>.30 && (best.move.contactTime??1)>.25)) {
       bot.nextJumpAttack=time+(jump.dive ? 3.5 : 5);
       bot.jumpForDive=jump.dive;
-      return botJump(bot,view,'forward');
+      bot.jumpForSpin=Boolean(jump.airSpin);
+      return botJump(bot,view,jump.airSpin ? jump.direction : 'forward');
     }
     const summons=actionReady && time>=bot.nextSummon && !incoming && !chase
       ? choices.filter(({move})=>move.safeSummon && !move.interruption) : [];

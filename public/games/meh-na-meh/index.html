@@ -14,11 +14,20 @@
   <script defer src="fighters/tanya.js"></script>
   <script defer src="fighters/lyokha.js"></script>
   <script defer src="fighters/sanya.js"></script>
+  <script defer src="fighters/kosyak.js"></script>
+  <script defer src="fighters/eluardo.js"></script>
+  <script defer src="fighters/potekha.js"></script>
   <script defer src="graphics.js"></script>
   <script defer src="silhouette.js"></script>
+  <script defer src="finishers-extra.js"></script>
   <script defer src="finishers.js"></script>
   <script defer src="telemetry.js"></script>
+  <script defer src="kosyak-mechanics.js"></script>
+  <script defer src="eluardo-mechanics.js"></script>
+  <script defer src="potekha-mechanics.js"></script>
   <script defer src="combat.js"></script>
+  <script defer src="combat-clock.js"></script>
+  <script defer src="arena-camera.js"></script>
   <script defer src="game.js"></script>
 </head>
 <body>
@@ -30,6 +39,7 @@
           <div class="fighter-name"><span>1P</span><strong id="name1"></strong><small id="hp1"></small></div>
           <div class="health" id="life1" role="meter" aria-label="Здоровье первого бойца" aria-valuemin="0" aria-valuemax="125" aria-valuenow="125"><i></i></div>
           <div class="stamina" id="stamina1" role="meter" aria-label="Энергия первого бойца" aria-valuemin="0" aria-valuemax="200" aria-valuenow="200"><i></i></div>
+          <progress class="drunk-meter" id="drunk1" max="100" value="0" aria-label="Опьянение первого бойца" hidden></progress>
           <div class="hud-status"><div class="wins" id="wins1" aria-label="Побед в раундах: 0"><i></i><i></i></div><div class="fighter-status"><b class="guard-indicator" id="guard1" hidden></b><b class="fatigue-indicator" id="fatigue1" hidden>Усталость</b><b class="perk-indicator" id="perk1" hidden></b></div></div>
         </div>
         <div class="chronometer"><strong id="timer">90</strong><span id="round">Раунд 1</span></div>
@@ -37,6 +47,7 @@
           <div class="fighter-name"><span>2P</span><strong id="name2"></strong><small id="hp2"></small></div>
           <div class="health" id="life2" role="meter" aria-label="Здоровье второго бойца" aria-valuemin="0" aria-valuemax="125" aria-valuenow="125"><i></i></div>
           <div class="stamina" id="stamina2" role="meter" aria-label="Энергия второго бойца" aria-valuemin="0" aria-valuemax="200" aria-valuenow="200"><i></i></div>
+          <progress class="drunk-meter" id="drunk2" max="100" value="0" aria-label="Опьянение второго бойца" hidden></progress>
           <div class="hud-status"><div class="wins" id="wins2" aria-label="Побед в раундах: 0"><i></i><i></i></div><div class="fighter-status"><b class="guard-indicator" id="guard2" hidden></b><b class="fatigue-indicator" id="fatigue2" hidden>Усталость</b><b class="perk-indicator" id="perk2" hidden></b></div></div>
         </div>
       </div>
@@ -68,6 +79,7 @@
           <article class="roster-player first" data-player="0">
             <div class="roster-portrait"><img alt="" draggable="false"><span>1P</span></div>
             <div class="roster-details"><h3></h3><p class="roster-lore"></p><p class="roster-special"></p></div>
+            <button type="button" class="secondary roster-variant" hidden></button>
             <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор первого игрока">Готов</button>
             <p class="roster-key"><kbd>Крестовина / WASD</kbd> выбор <kbd class="xbox-key" data-button="A">A</kbd> готов</p>
           </article>
@@ -82,6 +94,7 @@
           <article class="roster-player second" data-player="1">
             <div class="roster-portrait"><img alt="" draggable="false"><span>2P</span></div>
             <div class="roster-details"><h3></h3><p class="roster-lore"></p><p class="roster-special"></p></div>
+            <button type="button" class="secondary roster-variant" hidden></button>
             <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор второго игрока">Готов</button>
             <p class="roster-key"><kbd>Крестовина / стрелки</kbd> выбор <kbd class="xbox-key" data-button="A">A</kbd> готов</p>
           </article>
@@ -94,6 +107,7 @@
         <div class="finish-inputs" id="finish-inputs">
           <div class="finish-controls"><span>Xbox</span><div id="finish-pad" class="finish-keys"></div></div>
           <div class="finish-controls"><span>Клавиатура</span><div id="finish-keyboard" class="finish-keys"></div></div>
+          <div id="finish-alternatives" class="finish-alternatives" hidden></div>
           <progress id="finish-clock" aria-label="Время на добивание"></progress>
         </div>
       </div>

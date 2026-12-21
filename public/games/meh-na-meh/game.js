@@ -2,22 +2,26 @@
 
 const canvas = document.querySelector('#arena');
 const context = canvas.getContext('2d');
-const baseArenaWidth = canvas.width;
+const baseArenaWidth = arenaViewport.width;
 const arenaMargin = 44;
+const cameraMargin = 105;
 const arenaBounds = { left: 0, right: baseArenaWidth };
 const stageBounds = { left: arenaMargin, right: baseArenaWidth - arenaMargin };
+let cameraLeft = arenaBounds.left;
+let stageSize = { width: arenaViewport.width, height: arenaViewport.height };
 const floor = 422;
 const defaultRoundLength = 90;
 const roundTarget = 2;
 const defaultMaxHealth = 125;
 const openingDuration = 3.25;
 const finishWindow = 5.5;
-const rosterColumns = 3;
+const rosterColumns = Math.ceil(Math.sqrt(fighterRoster.length));
 const arenas = [
-  { id: 'kvartira', name: 'Квартира', music: 'assets/kvartirny-shum.wav', snow: false, healthBonuses: { katyukha: 15 } },
-  { id: 'lesopunkt', name: 'Лесопункт', music: 'assets/lesopunkt-boy.wav', snow: true },
-  { id: 'u-reno', name: 'У Renault', music: 'assets/holodnyy-motor.wav', snow: true },
-  { id: 'zimniy-dvor', name: 'Зимний двор', music: 'assets/dvorovaya-pogonya.wav', snow: true }
+  { id: 'kvartira', name: 'Квартира', music: 'assets/kvartirny-shum.wav', snow: false,
+    width: 1875, background: 'kvartira-panorama.webp', backgroundAspect: 2072 / 564, healthBonuses: { katyukha: 15 } },
+  { id: 'lesopunkt', name: 'Лесопункт', music: 'assets/lesopunkt-boy.wav', snow: true, backgroundAspect: 1672 / 941 },
+  { id: 'u-reno', name: 'У Renault', music: 'assets/holodnyy-motor.wav', snow: true, backgroundAspect: 1672 / 941 },
+  { id: 'zimniy-dvor', name: 'Зимний двор', music: 'assets/dvorovaya-pogonya.wav', snow: true, backgroundAspect: 1672 / 941 }
 ];
 const roundTiming = { settle: .44, hold: 2.45, fadeIn: .28, fadeOut: .36 };
 const keymap = [
@@ -52,6 +56,7 @@ const view = {
   pads: element('padStatus'), sound: element('sound'), fullscreen: element('fullscreen'),
   names: [element('name1'), element('name2')], lines: element('duel-lines'),
   life: [element('life1'), element('life2')], wins: [element('wins1'), element('wins2')],
+  drunkMeters: [element('drunk1'), element('drunk2')],
   hp: [element('hp1'), element('hp2')], stamina: [element('stamina1'), element('stamina2')],
   guarding: [element('guard1'), element('guard2')], fatigue: [element('fatigue1'), element('fatigue2')],
   perks: [element('perk1'), element('perk2')]
@@ -68,7 +73,8 @@ const visibleMetrics = new Set(['damage', 'control']);
 let lastMetricsRefresh = -Infinity;
 const finishView = {
   panel: element('finish-prompt'), title: element('finish-title'), name: element('finish-name'),
-  inputs: element('finish-inputs'), pad: element('finish-pad'), keys: element('finish-keyboard'), clock: element('finish-clock')
+  inputs: element('finish-inputs'), pad: element('finish-pad'), keys: element('finish-keyboard'), clock: element('finish-clock'),
+  alternatives: element('finish-alternatives')
 };
 const rosterView = {
   panel: element('roster'), tiles: element('roster-tiles'), players: [...document.querySelectorAll('.roster-player')],
@@ -134,12 +140,15 @@ let screen = 'opening';
 let openingLeft = openingDuration;
 let paused = false;
 let lineup = [0, 1];
+let lineupVariants = [0, 0];
 let arenaSlot = 0;
 let rosterArena = arenaSlot;
 let rosterReturn = 'menu';
 let rosterCursor = [...lineup];
+let rosterVariants = [...lineupVariants];
 let rosterReady = [false, false];
 let rosterFocus = 0;
+let rosterPreparation = null;
 let revived = [false, false];
 let wins = [0, 0];
 let roundNumber = 1;
@@ -153,6 +162,8 @@ let hitStop = 0;
 let lineTime = 0;
 let combatTime = 0;
 let lastFrame = 0;
+const combatClock = createCombatClock(combatStepRate);
+let pendingFightInputs = null;
 let lastHud = '';
 let audio;
 let muted = false;
@@ -167,46 +178,64 @@ const activeFight = () => !roundFade && (screen === 'intro' || screen === 'fight
 const dialogOpen = () => settings.dialog.open || guide.dialog.open;
 const arenaScreens = new Set(['intro', 'fight', 'between', 'transition', 'finish', 'fatality', 'match']);
 
-function resizeArena({ width, height }) {
+function configureArenaBounds() {
+  const arena = arenas[arenaSlot];
+  const width = arenaWorldWidth(arena, arenaViewport.width);
+  const margin = arena.width ? cameraMargin : arenaMargin;
+  arenaBounds.left = (baseArenaWidth - width) / 2;
+  arenaBounds.right = arenaBounds.left + width;
+  stageBounds.left = arenaBounds.left + margin;
+  stageBounds.right = arenaBounds.right - margin;
+  if (width > arenaViewport.width) stageBounds.maxSeparation = arenaViewport.width - 2 * cameraMargin;
+  else delete stageBounds.maxSeparation;
+}
+
+function updateArenaCamera(dt) {
+  const worldWidth = arenaBounds.right - arenaBounds.left;
+  const showingBattle = arenaScreens.has(screen);
+  const arena = arenas[screen === 'roster' ? rosterArena : arenaSlot];
+  const margin = arena.width ? cameraMargin : arenaMargin;
+  if (!showingBattle) cameraLeft = 0;
+  else if (finale?.executing && (screen === 'fatality' || screen === 'match')) {
+    finale.center = clamp(finale.center ?? cameraLeft + arenaViewport.width / 2,
+      arenaBounds.left + arenaViewport.width / 2, arenaBounds.right - arenaViewport.width / 2);
+    cameraLeft = finale.center - arenaViewport.width / 2;
+  } else {
+    cameraLeft = followArenaCamera(arenaBounds, arenaViewport.width, fighters, cameraLeft, dt, margin);
+  }
+  if (!arena.backgroundAspect) return;
+  const width = showingBattle ? worldWidth : arenaWorldWidth(arena, arenaViewport.width);
+  const center = showingBattle ? (cameraLeft + arenaViewport.width / 2 - arenaBounds.left) / width : .5;
+  const panorama = fitArenaPanorama(stageSize.width, stageSize.height, width, arena.backgroundAspect, center);
+  view.stage.style.setProperty('--arena-background-size', panorama.width + 'px auto');
+  view.stage.style.setProperty('--arena-background-x', panorama.position * 100 + '%');
+}
+
+function constrainFighterDistance(previous) {
+  if (stageBounds.maxSeparation === undefined) return;
+  keepFightersInView(fighters, previous ?? fighters.map(fighter => fighter.x), stageBounds);
+}
+
+function resizePresentation({ width, height }) {
   if (!width || !height) return;
-  const arenaWidth = clamp(Math.ceil(width * canvas.height / height), baseArenaWidth, 8192);
-  if (arenaWidth === canvas.width) return;
-
-  canvas.width = arenaWidth;
-  battleTelemetry.resize(arenaWidth);
-  arenaBounds.left = (baseArenaWidth - arenaWidth) / 2;
-  arenaBounds.right = arenaBounds.left + arenaWidth;
-  stageBounds.left = arenaBounds.left + arenaMargin;
-  stageBounds.right = arenaBounds.right - arenaMargin;
-
-  const [first, second] = fighters;
-  const shift = clamp(0, stageBounds.left - Math.min(first.x, second.x),
-    stageBounds.right - Math.max(first.x, second.x));
-  const reposition = x => clamp(x + shift, stageBounds.left, stageBounds.right);
-  for (const fighter of fighters) {
-    fighter.x = reposition(fighter.x);
-    if (fighter.strike?.wetAnchorAim) fighter.strike.wetAnchorAim.origin = reposition(fighter.strike.wetAnchorAim.origin);
-    if (fighter.strike?.portalX !== undefined) fighter.strike.portalX = reposition(fighter.strike.portalX);
+  stageSize = { width, height };
+  const { displayWidth, displayHeight, renderWidth, renderHeight, renderScale } =
+    fitArenaPresentation(width, height, window.devicePixelRatio || 1);
+  view.stage.style.setProperty('--playfield-width', displayWidth + 'px');
+  view.stage.style.setProperty('--playfield-height', displayHeight + 'px');
+  view.stage.style.setProperty('--hud-scale', Math.max(1, displayWidth / 1280));
+  if (canvas.width !== renderWidth || canvas.height !== renderHeight) {
+    canvas.width = renderWidth;
+    canvas.height = renderHeight;
+    context.setTransform(renderScale, 0, 0, renderScale, 0, 0);
   }
-  for (const hazard of hazards) {
-    if (hazard.type === 'portal') hazard.x = reposition(hazard.x);
-    if (hazard.type !== 'wetAnchor' || hazard.holding) continue;
-    hazard.aim.origin = reposition(hazard.aim.origin);
-    if (hazard.age >= wetAnchorArrival) {
-      hazard.x = reposition(hazard.x);
-      continue;
-    }
-    const side = hazard.aim.side;
-    hazard.start = (side < 0 ? arenaBounds.left : arenaBounds.right) + side * wetAnchorEntryOffset;
-    hazard.x = hazard.aim.origin + (hazard.start - hazard.aim.origin) * (1 - hazard.age / wetAnchorArrival);
-  }
-  resizeGrapple(shift);
-  for (const shot of projectiles) {
-    if (shot.move.projectileToEdge) shot.end = shot.face > 0 ? arenaBounds.right : arenaBounds.left;
-  }
+  updateArenaCamera(Infinity);
 }
 
 function resetArena() {
+  resetFightClock();
+  configureArenaBounds();
+  cameraLeft = 0;
   fighters = lineup.map((slot, index) => {
     const model = fighterRoster[slot];
     const arenaHealthBonus = arenas[arenaSlot].healthBonuses?.[model.id] ?? 0;
@@ -221,6 +250,7 @@ function resetArena() {
       crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
       stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
       rageMove: model.abilities.find(ability => ability.move.spawn === 'rage')?.move,
+      drunk: createDrunkState(model, lineupVariants[index]),
       rageCharge: 0, rageUntil: 0, anchorBind: null, swampPoison: null, wetAnchorMark: null, wetAnkleUntil: 0,
       backstepUntil: 0, backstep: 0, throwUntil: 0, escapeUntil: 0, breakoutPending: false, pressure: null
     };
@@ -237,11 +267,25 @@ function resetArena() {
   view.lines.hidden = true;
   lastHud = '';
   updateHud();
+  updateArenaCamera(Infinity);
 }
 
 function fighterPerk(fighter) {
   if (fighter.anchorBind) return fighter.anchorBind.pull > 0 ? 'Пойман нитями' : 'Гипноз';
   if (wetAnklesHeld(fighter)) return 'Ноги схвачены';
+  if (potMemoryActive(fighter)) return 'Провал памяти';
+  if (potTauntActive(fighter)) return 'За ириску · контратака';
+  if (potRageActive(fighter)) return 'Ярость · ' + (fighter.potRageUntil - combatTime).toFixed(1).replace('.', ',') + ' с · без музыки';
+  if (potMusicBanned(fighter)) return 'Настя не даёт · без музыки';
+  if (fighter.weddingUntil > combatTime) return 'После свадьбы · замедление';
+  if (fighter.edRope) return 'Петля · стянут';
+  if (edTeaActive(fighter)) return 'Прозрение · ' + (fighter.teaUntil - combatTime).toFixed(1).replace('.', ',') + ' с';
+  if (fighter.drunk) {
+    const drunk = fighter.drunk;
+    return 'Опьянение ' + Math.round(drunk.meter) + '%' +
+      (kosyakFury(fighter) ? ' · ЯРОСТЬ' : drunk.meter >= drunkThreshold ? ' · В СТЕЛЬКУ' : '') +
+      (drunk.buff ? ' · ' + drunk.buff : '');
+  }
   if (fighter.model.reviveHealth) return revived[fighter.index] ? 'Артефакт использован' :
     'Артефакт · +' + fighter.model.reviveHealth + ' HP';
   if (!fighter.rageMove) return '';
@@ -265,7 +309,8 @@ function updateHud() {
   else view.timer.removeAttribute('aria-label');
   view.round.textContent = 'Раунд ' + roundNumber;
   for (const [index, fighter] of fighters.entries()) {
-    view.names[index].textContent = fighter.model.name;
+    view.names[index].textContent = fighter.model.shortName ?? fighter.model.name;
+    view.names[index].title = fighter.model.name;
     const { maxHealth } = fighter;
     const hp = fighter.invulnerable ? maxHealth : fighter.hp;
     view.life[index].style.setProperty('--life', hp / maxHealth);
@@ -276,13 +321,15 @@ function updateHud() {
     view.hp[index].textContent = fighter.invulnerable ? '∞ HP' : formatHealth(hp) + ' / ' + maxHealth;
     view.stamina[index].style.setProperty('--stamina', fighter.stamina / mobilityMax);
     view.stamina[index].setAttribute('aria-valuenow', Math.round(fighter.stamina));
+    view.drunkMeters[index].hidden = !fighter.drunk;
+    if (fighter.drunk) view.drunkMeters[index].value = fighter.drunk.meter;
     view.stamina[index].toggleAttribute('data-exhausted', fighter.exhausted);
     view.fatigue[index].hidden = !fighter.exhausted;
     view.guarding[index].hidden = !fighter.guard;
     view.guarding[index].textContent = fighter.crouch ? 'Нижний блок' : 'Блок';
     view.perks[index].hidden = !perks[index];
     view.perks[index].textContent = perks[index];
-    view.perks[index].classList.toggle('empowered', rageActive(fighter) || Boolean(fighter.anchorBind) || wetAnklesHeld(fighter));
+    view.perks[index].classList.toggle('empowered', rageActive(fighter) || kosyakFury(fighter) || edTeaActive(fighter) || potRageActive(fighter) || potTauntActive(fighter) || Boolean(fighter.anchorBind) || wetAnklesHeld(fighter));
     view.wins[index].setAttribute('aria-label', 'Побед в раундах: ' + wins[index]);
     Array.from(view.wins[index].children).forEach((pip, slot) => pip.classList.toggle('won', slot < wins[index]));
   }
@@ -315,7 +362,7 @@ function showLines(entries, duration) {
 
 function startRound() {
   resetArena();
-  battleTelemetry.beginRound(roundNumber, fighters, roundRules, true, canvas.width);
+  battleTelemetry.beginRound(roundNumber, fighters, roundRules, true, arenaViewport.width);
   finale = null;
   finishView.panel.hidden = true;
   roundResult = null;
@@ -411,13 +458,17 @@ function startFinishWindow(winner) {
   projectiles = [];
   hazards = [];
   effects = [];
-  finale = { winner: winner.index, face: winner.face, script: finishers[winner.model.id],
+  updateArenaCamera(Infinity);
+  const options = finisherOptions(winner.model);
+  finale = { winner: winner.index, face: winner.face, script: options[0],
+    options, progresses: options.map(() => 0),
+    center: cameraLeft + arenaViewport.width / 2,
     elapsed: 0, progress: 0, executing: false };
   screen = 'finish';
   view.veil.hidden = true;
   showCue();
   finishView.title.textContent = 'Добивай!';
-  finishView.name.textContent = (winner.index + 1) + 'P · ' + finale.script.name;
+  finishView.name.textContent = (winner.index + 1) + 'P · Fatality · ' + finale.script.name;
   finishView.clock.max = finishWindow;
   finishView.clock.value = finishWindow;
   finishView.panel.hidden = false;
@@ -438,6 +489,19 @@ function renderFinishKeys(fighter) {
     const codes = keymap[fighter.index][attack?.id ?? direction];
     finishView.pad.append(keyBadge(attack?.padLabel ?? padDirectionLabels[direction], Boolean(attack)));
     finishView.keys.append(keyBadge(keyboardBindingLabel(codes, fighter.index === 1 && guide.compact)));
+  }
+  finishView.alternatives.replaceChildren();
+  finishView.alternatives.hidden = finale.options.length < 2;
+  for (const script of finale.options.slice(1)) {
+    const row = document.createElement('div');
+    row.textContent = script.kind + ' · ' + script.name + ' ';
+    for (const command of script.input) {
+      const attack = attackButtons.find(button => button.id === command);
+      const direction = command === 'forward' ? forward : command === 'back' ? back : 'down';
+      row.append(keyBadge(attack?.padLabel ?? padDirectionLabels[direction], Boolean(attack)));
+      row.append(keyBadge(keyboardBindingLabel(keymap[fighter.index][attack?.id ?? direction], fighter.index === 1 && guide.compact)));
+    }
+    finishView.alternatives.append(row);
   }
 }
 
@@ -466,18 +530,24 @@ function updateFinish(dt, pads) {
     closeFinish();
     return;
   }
-  const input = finale.script.input;
   for (const { key } of inputFor(fighters[finale.winner], pad).commands) {
-    finale.progress = key === input[finale.progress] ? finale.progress + 1 : Number(key === input[0]);
-    if (finale.progress !== input.length) continue;
+    finale.progresses = finale.options.map((script, index) => {
+      const progress = finale.progresses[index];
+      return key === script.input[progress] ? progress + 1 : Number(key === script.input[0]);
+    });
+    finale.progress = finale.progresses[0];
+    const match = finale.options.find((script, index) => finale.progresses[index] === script.input.length);
+    if (!match) continue;
+    finale.script = match;
     screen = 'fatality';
     finale.executing = true;
     finale.elapsed = 0;
-    finishView.title.textContent = 'Фаталити';
+    finishView.title.textContent = match.kind ?? 'Фаталити';
     finishView.name.textContent = finale.script.name;
     finishView.panel.classList.add('executing');
     finishView.inputs.hidden = true;
-    playSound('finishStrike');
+    playSound(match.kind === 'Friendship' ? 'victory' : match.kind === 'Babality' ? 'babyChime' : 'finishStrike');
+    if (match.line) showLines([[finale.winner, match.line]], 2.8);
     return;
   }
   for (const row of [finishView.pad, finishView.keys]) {
@@ -511,16 +581,18 @@ function advanceRoundFlow(dt) {
   const previous = roundResult.elapsed;
   roundResult.elapsed += dt;
   if (previous < roundResult.settle) {
+    const positions = fighters.map(fighter => fighter.x);
     for (const fighter of fighters) {
       integrateAir(fighter, dt);
       fighter.x = clamp(fighter.x + fighter.knock * dt, stageBounds.left, stageBounds.right);
       fighter.knock *= Math.exp(-10 * dt);
       fighter.flash = Math.max(0, fighter.flash - dt);
     }
+    constrainFighterDistance(positions);
     effects = effects.filter(effect => (effect.life -= dt) > 0);
     if (roundResult.elapsed >= roundResult.settle) {
       const final = screen === 'match';
-      const heading = finale?.executing ? 'Фаталити · ' + finale.script.name : 'Матч окончен';
+      const heading = finale?.executing ? (finale.script.kind ?? 'Фаталити') + ' · ' + finale.script.name : 'Матч окончен';
       showCue();
       overlay(final ? heading : roundResult.cause, roundResult.title,
         'Счёт ' + roundResult.summary, final ? 'Реванш' : 'Следующий раунд');
@@ -566,6 +638,7 @@ function dismissOpening() {
 }
 
 function returnToMainMenu() {
+  rosterPreparation = null;
   settings.dialog.close();
   stopCombatRecording();
   clearGameKeys();
@@ -616,23 +689,29 @@ function showRoster(open) {
 
 function renderArena(arena) {
   view.stage.dataset.arena = arena.id;
-  view.stage.style.setProperty('--arena-background', 'url("assets/' + arena.id + '.webp")');
+  view.stage.style.setProperty('--arena-background', 'url("assets/' + (arena.background ?? arena.id + '.webp') + '")');
+  view.stage.style.removeProperty('--arena-background-size');
+  view.stage.style.removeProperty('--arena-background-x');
+  updateArenaCamera(0);
   view.stage.setAttribute('aria-label', 'Арена «' + arena.name + '»');
   view.arenaName.textContent = arena.name;
   rosterView.arenaName.textContent = arena.name;
 }
 
 function stepArena(direction) {
+  if (rosterPreparation) return;
   rosterArena = (rosterArena + direction + arenas.length) % arenas.length;
   renderArena(arenas[rosterArena]);
   playSound('pick');
 }
 
 function openRoster() {
+  rosterPreparation = null;
   rosterReturn = screen;
   screen = 'roster';
   rosterArena = arenaSlot;
   rosterCursor = [...lineup];
+  rosterVariants = [...lineupVariants];
   rosterReady = [false, false];
   rosterFocus = 0;
   view.veil.hidden = true;
@@ -641,16 +720,57 @@ function openRoster() {
 }
 
 function leaveRoster() {
+  rosterPreparation = null;
   screen = rosterReturn;
   showRoster(false);
   view.veil.hidden = false;
   view.action.focus();
 }
 
-function fightWithSelection() {
-  if (!rosterReady.every(Boolean)) return;
-  lineup = [...rosterCursor];
-  arenaSlot = rosterArena;
+async function prepareMatchArt(selection, arena) {
+  const ids = [...new Set(selection.map(slot => fighterRoster[slot].id))];
+  const poses = ids.flatMap(id => Object.values(fighterSprites.get(id)));
+  const finishers = ids.flatMap(id => [
+    ...Object.values(finaleAnimalSprites.get(id)), ...Object.values(finaleBabySprites.get(id)),
+    ...Object.values(finaleFriendshipSprites.get(id) ?? {}), ...Object.values(finaleFriendshipResponses.get(id)),
+    potFriendSprites.get(id)
+  ].filter(Boolean));
+  const background = new Image();
+  background.src = 'assets/' + (arena.background ?? arena.id + '.webp');
+  const images = new Set([...poses, ...finishers, ...Object.values(wetChildSprites), ...Object.values(arthurSprites),
+    ...Object.values(edProps), ouroborosSprite, ragingArthurSprite, katanaSprite, katanaScabbard, background]);
+  await Promise.all([...images].map(async image => {
+    if (image.complete && !image.naturalWidth) image.src = image.src;
+    try {
+      await image.decode();
+    } catch {
+      throw new Error(image.src.split('/').at(-1));
+    }
+  }));
+  for (const pose of poses) spriteSilhouette(pose);
+}
+
+async function fightWithSelection() {
+  if (!rosterReady.every(Boolean) || rosterPreparation) return;
+  const selection = [...rosterCursor];
+  const variants = [...rosterVariants];
+  const selectedArena = rosterArena;
+  rosterPreparation = selection;
+  renderRoster();
+  try {
+    await prepareMatchArt(selection, arenas[selectedArena]);
+  } catch (error) {
+    if (rosterPreparation !== selection) return;
+    rosterPreparation = null;
+    renderRoster();
+    rosterView.status.textContent = 'Не удалось загрузить ' + error.message + '. Повторите запуск боя.';
+    return;
+  }
+  if (rosterPreparation !== selection || screen !== 'roster') return;
+  rosterPreparation = null;
+  lineup = selection;
+  lineupVariants = variants;
+  arenaSlot = selectedArena;
   startMatch();
   showRoster(false);
   rosterView.fight.blur();
@@ -668,7 +788,15 @@ function renderRoster() {
     card.dataset.focused = rosterFocus === index;
     const button = card.querySelector('.roster-ready');
     button.setAttribute('aria-pressed', String(rosterReady[index]));
+    button.disabled = Boolean(rosterPreparation);
     button.textContent = rosterReady[index] ? 'Выбран' : 'Готов';
+    const variant = card.querySelector('.roster-variant');
+    variant.hidden = !fighter.drunkVariants;
+    variant.disabled = rosterReady[index];
+    if (fighter.drunkVariants) {
+      variant.textContent = fighter.drunkVariants[rosterVariants[index]].name + ' · X';
+      variant.title = 'Вариант Косяка · Xbox X / ' + keyboardBindingLabel(keymap[index].highKick, false);
+    }
   }
   for (const [slot, tile] of [...rosterView.tiles.children].entries()) {
     const first = rosterCursor[0] === slot;
@@ -679,8 +807,9 @@ function renderRoster() {
     tile.querySelector('.pick-second').hidden = !second;
   }
   const ready = rosterReady.every(Boolean);
-  rosterView.fight.disabled = !ready;
-  rosterView.status.textContent = ready ? 'Оба готовы. Нажмите Menu на Xbox или Enter.' :
+  rosterView.arena.disabled = Boolean(rosterPreparation);
+  rosterView.fight.disabled = !ready || Boolean(rosterPreparation);
+  rosterView.status.textContent = rosterPreparation ? 'Загрузка бойцов и арены…' : ready ? 'Оба готовы. Нажмите Menu на Xbox или Enter.' :
     'Портреты для игрока ' + (rosterFocus + 1) + '. Подтвердите выбор каждого бойца.';
 }
 
@@ -728,7 +857,9 @@ function guideKeys(input, layout, separator = '›') {
       join.textContent = separator;
       sequence.append(join);
     }
-    if (menuBindings[command]) {
+    if (command === 'backHighKick') {
+      sequence.append(guideKeys(['back','highKick'],layout,'+'));
+    } else if (menuBindings[command]) {
       sequence.append(keyBadge(menuBindings[command][layout.keyboard ? 0 : 1]));
     } else if (layout.keyboard) {
       const action = command === 'forward' ? layout.forward : command === 'back' ? layout.back : command;
@@ -852,7 +983,12 @@ function renderGuide(slot, category = guide.section, resetScroll = true) {
     ...(rage?.headbutt ? [['Во время ярости', [{ name: 'Удар головой', input: ['headbutt'],
       description: 'Короткий удар лбом вблизи. Нажмите кнопку блока один раз.' +
         (rage.headbutt.lightDisorientation ? ' При попадании слегка дезориентирует соперника.' : '') }]]] : []),
-    ['Добивание', [finishers[fighter.id]]],
+    ['Добивания', finisherOptions(fighter).map(finisher=>({ ...finisher, name: (finisher.kind ?? 'Fatality') + ' · ' + finisher.name }))],
+    ...(fighter.drunkVariants ? [['Опьянение', [
+      { name: 'Шкала опьянения', description: 'Глотки и чистые попадания увеличивают шкалу. От 70% — броня при атаке, усиление и случайный бонус. Возможен самоурон. Полторашка вдребезги расходует 35%.' },
+      ...fighter.drunkVariants.map(variant => ({ name: variant.name, description: 'Начальное опьянение ' + variant.initial + '%.' })),
+      { name: 'Воздушная полторашка', description: 'В прыжке выполните Полторашку, затем при достаточном опьянении — Полторашку вдребезги. После падения в лужу можно отменить лежание Полторашкой.' }
+    ]]] : []),
     ...(fighter.reviveHealth ? [['Способность', [{ name: 'Артефакт возрождения',
       description: 'Один раз за матч возвращает ' + fighter.reviveHealth + ' HP после смертельного удара.' }]]] : [])
   ];
@@ -998,7 +1134,8 @@ function updateSettings(pads) {
 function beginCombatRecording(complete) {
   battleTelemetry.beginMatch({
     arena: arenas[arenaSlot].id, startedAt: new Date().toISOString(),
-    fighters: lineup.map(slot => fighterRoster[slot].id), roundTarget
+    fighters: lineup.map(slot => fighterRoster[slot].id), roundTarget,
+    variants: lineup.map((slot, index) => fighterRoster[slot].drunkVariants?.[lineupVariants[index]]?.name ?? null)
   }, complete);
 }
 
@@ -1017,7 +1154,7 @@ function toggleCombatRecording() {
   } else if (['intro', 'fight', 'between', 'transition'].includes(screen)) {
     beginCombatRecording(screen === 'intro' && roundNumber === 1);
     if (screen === 'intro' || screen === 'fight') {
-      battleTelemetry.beginRound(roundNumber, fighters, roundRules, screen === 'intro', canvas.width);
+      battleTelemetry.beginRound(roundNumber, fighters, roundRules, screen === 'intro', arenaViewport.width);
     }
   }
   updateCombatSettings();
@@ -1070,13 +1207,22 @@ function exportCombatReport() {
 function pickFighter(index, slot) {
   if (rosterReady[index] || rosterCursor[index] === slot) return;
   rosterCursor[index] = slot;
+  rosterVariants[index] = 0;
   rosterFocus = index;
   playSound('pick');
   renderRoster();
 }
 
+function stepRosterVariant(index) {
+  const variants = fighterRoster[rosterCursor[index]].drunkVariants;
+  if (!variants || rosterReady[index]) return;
+  rosterVariants[index] = (rosterVariants[index] + 1) % variants.length;
+  playSound('pick');
+  renderRoster();
+}
+
 function setRosterReady(index, ready) {
-  if (rosterReady[index] === ready) return;
+  if (rosterPreparation || rosterReady[index] === ready) return;
   rosterReady[index] = ready;
   rosterFocus = ready && !rosterReady[1 - index] ? 1 - index : index;
   playSound(ready ? 'lock' : 'pick');
@@ -1114,6 +1260,7 @@ function updateRoster(pads) {
     const up = has(tappedKeys, map.jump) || pad.directionTap('up');
     const down = has(tappedKeys, map.down) || pad.directionTap('down');
     stepRoster(index, Number(right) - Number(left), Number(down) - Number(up));
+    if (has(tappedKeys, map.highKick) || pad.tap(xbox.x)) stepRosterVariant(index);
     if (has(tappedKeys, map.highPunch) || pad.tap(xbox.a)) setRosterReady(index, true);
     if (has(tappedKeys, map.lowPunch) || pad.tap(xbox.b)) setRosterReady(index, false);
   }
@@ -1180,8 +1327,10 @@ function inputFor(fighter, pad) {
   if (headbutt && pad.tap(xbox.rt) && !commands.some(command => command.key === 'headbutt')) {
     commands.push({ key: 'headbutt' });
   }
+  const direction = Number(Boolean(right)) - Number(Boolean(left));
+  for (const command of commands) command.direction = direction;
   return {
-    direction: Number(Boolean(right)) - Number(Boolean(left)), jump: jumping, down, commands, attackHeld,
+    direction, jump: jumping, down, commands, attackHeld,
     block: has(heldKeys, map.block) || pad.buttons[xbox[padCombatButtons.block]],
     run: has(heldKeys, map.run) || pad.buttons[xbox[padCombatButtons.run]],
     backstep: has(tappedKeys, map.backstep) || pad.tap(xbox[padCombatButtons.backstep]),
@@ -1189,7 +1338,31 @@ function inputFor(fighter, pad) {
   };
 }
 
+function resetFightClock() {
+  combatClock.reset();
+  pendingFightInputs = null;
+}
+
 function tick(dt, pads) {
+  if (!activeFight()) {
+    resetFightClock();
+    return;
+  }
+  let inputs = fighters.map((fighter, index) => mergeFightInput(pendingFightInputs?.[index], inputFor(fighter, pads[index])));
+  pendingFightInputs = inputs;
+  const heldInputs = inputs.map(heldFightInput);
+  let advanced = false;
+  combatClock.advance(dt, step => {
+    tickCombat(step, inputs);
+    inputs = heldInputs;
+    pendingFightInputs = null;
+    advanced = true;
+    return activeFight();
+  });
+  if (advanced) updateHud();
+}
+
+function tickCombat(dt, inputs) {
   if (roundFade) return;
   if (lineTime > 0) {
     lineTime -= dt;
@@ -1209,19 +1382,19 @@ function tick(dt, pads) {
     endRound();
     return;
   }
-  const inputs = fighters.map((fighter, index) => inputFor(fighter, pads[index]));
   if (hitStop <= 0 && !activeThrow) combatTime += dt;
   for (const [index, fighter] of fighters.entries()) recordCombatInput(fighter, inputs[index]);
   effects = effects.filter(effect => (effect.life -= dt) > 0);
   if (hitStop > 0) {
-    battleTelemetry.step(Math.min(dt, hitStop), fighters, true);
-    hitStop -= dt;
+    battleTelemetry.step(dt, fighters, true);
+    hitStop = Math.max(0, hitStop - dt);
     return;
   }
   if (activeThrow) {
+    const positions = fighters.map(fighter => fighter.x);
     battleTelemetry.step(Math.min(dt, activeThrow.style.time - activeThrow.elapsed), fighters);
     advanceGrapple(dt);
-    updateHud();
+    constrainFighterDistance(positions);
     if (!activeThrow && (!remaining || fighters.some(fighter => !fighter.hp))) endRound();
     return;
   }
@@ -1230,30 +1403,32 @@ function tick(dt, pads) {
     if (fightCue <= 0) showCue();
   }
   remaining = Math.max(0, remaining - dt);
-  const steps = Math.max(1, Math.ceil(dt * combatStepRate));
-  const step = dt / steps;
-  for (let frame = 0; frame < steps; frame++) {
-    battleTelemetry.step(step, fighters);
-    for (const [index, fighter] of fighters.entries()) {
-      moveFighter(fighter, fighters[1 - index], inputs[index], step);
-    }
-    separateFighters();
-    for (const fighter of fighters) advanceStrike(fighter, step);
-    const hits = fighters.map((fighter, index) => strikeHit(fighter, fighters[1 - index])).filter(Boolean);
-    flyProjectiles(step, hits);
-    flyHazards(step, hits);
-    for (const fighter of fighters) advanceSwampPoison(fighter, hits);
-    const strikes = battleTelemetry.round && hits.length ? fighters.map(fighter => fighter.strike) : null;
-    resolveCombatHits(hits);
-    for (const [index, fighter] of fighters.entries()) {
-      if (fighter.wetRitual?.remaining === 0) returnFromWetRitual(fighter, fighters[1 - index]);
-    }
-    for (const [index, strike] of strikes?.entries() ?? []) {
-      if (strike && strike !== fighters[index].strike) battleTelemetry.finishSeries(strike, index);
-    }
-    if (activeThrow || hitStop > 0 || fighters.some(fighter => !fighter.hp)) break;
+  const positions = stageBounds.maxSeparation === undefined ? null : fighters.map(fighter => fighter.x);
+  battleTelemetry.step(dt, fighters);
+  for (const [index, fighter] of fighters.entries()) {
+    moveFighter(fighter, fighters[1 - index], inputs[index], dt);
   }
-  updateHud();
+  separateFighters();
+  constrainFighterDistance(positions);
+  for (const fighter of fighters) advanceStrike(fighter, dt);
+  constrainFighterDistance(positions);
+  const hits = fighters.map((fighter, index) => strikeHit(fighter, fighters[1 - index])).filter(Boolean);
+  flyProjectiles(dt, hits);
+  flyHazards(dt, hits);
+  for (const fighter of fighters) {
+    advanceSwampPoison(fighter, hits);
+    advanceBottleBleed(fighter, hits);
+    advanceEdRope(fighter, hits);
+  }
+  const strikes = battleTelemetry.round && hits.length ? fighters.map(fighter => fighter.strike) : null;
+  resolveCombatHits(hits);
+  for (const [index, fighter] of fighters.entries()) {
+    if (fighter.wetRitual?.remaining === 0) returnFromWetRitual(fighter, fighters[1 - index]);
+  }
+  constrainFighterDistance(positions);
+  for (const [index, strike] of strikes?.entries() ?? []) {
+    if (strike && strike !== fighters[index].strike) battleTelemetry.finishSeries(strike, index);
+  }
   if (!activeThrow && (!remaining || fighters.some(fighter => !fighter.hp))) endRound();
 }
 
@@ -1291,6 +1466,16 @@ const soundProfiles = {
   finishReady: [128, 83, .46, 'triangle', .19], finishStrike: [306, 73, .48, 'sawtooth', .12],
   revive: [140, 470, .58, 'triangle', .14], bell: [688, 610, .28, 'sine', .15],
   pick: [428, 474, .075, 'sine', .14], lock: [394, 628, .14, 'triangle', .13],
+  potKickWhoosh: [490, 125, .13, 'triangle', .09],
+  animalMorph: [159, 790, .72, 'triangle', .14],
+  animalCroak: [118, 78, .3, 'square', .08], animalHiss: [1960, 670, .28, 'sawtooth', .06],
+  animalGrowl: [96, 42, .42, 'sawtooth', .15], animalHoot: [560, 210, .34, 'sine', .15],
+  animalWing: [1070, 310, .24, 'triangle', .12], animalBoar: [147, 53, .36, 'square', .1],
+  animalStag: [290, 109, .35, 'sawtooth', .11],
+  babyPoof: [245, 740, .32, 'triangle', .12], babyChime: [630, 975, .24, 'sine', .15],
+  babyGiggle: [780, 480, .27, 'triangle', .10],
+  potBeatKick: [142, 38, .11, 'sine', .20], potBeatSnare: [390, 105, .09, 'square', .065],
+  potForget: [620, 152, .24, 'sine', .11], potSnatch: [405, 86, .24, 'triangle', .11],
   ko: [290, 67, .58, 'triangle', .20], victory: [261, 392, .67, 'sine', .21]
 };
 
@@ -1354,13 +1539,15 @@ function playFighterReaction(fighter, kind, depth) {
 }
 
 function frame(stamp) {
-  const dt = lastFrame ? clamp((stamp - lastFrame) / 1000, 0, .04) : 0;
+  const elapsed = lastFrame ? (stamp - lastFrame) / 1000 : 0;
+  const dt = clamp(elapsed, 0, .04);
   lastFrame = stamp;
   const pads = samplePads();
   const gamepadMenu = pads.some(pad => pad.tap(xbox.menu) || (!view.veil.hidden && pad.tap(xbox.a)));
   const settingsShortcut = paused || screen === 'menu' || screen === 'roster';
   if (settings.shortcut.hidden === settingsShortcut) settings.shortcut.hidden = !settingsShortcut;
   if (!dialogOpen() && !paused) advanceRoundFlow(dt);
+  let combatAdvanced = false;
   if (settings.dialog.open) {
     updateSettings(pads);
   } else if (screen === 'opening') {
@@ -1384,7 +1571,11 @@ function frame(stamp) {
   else if (screen === 'roster') updateRoster(pads);
   else if (tappedKeys.has('Escape') && activeFight()) togglePause();
   else if (tappedKeys.has('Enter') || gamepadMenu) activate();
-  else if (!paused) tick(dt, pads);
+  else if (!paused && !document.hidden) {
+    tick(elapsed, pads);
+    combatAdvanced = true;
+  }
+  if (!combatAdvanced) resetFightClock();
   updateArenaVolume(dt);
   tappedKeys.clear();
   crouchedAttackKeys.clear();
@@ -1392,8 +1583,9 @@ function frame(stamp) {
   const showBoxes = showCollisionBoxes && screen === 'fight';
   if (collisionLegend.hidden === showBoxes) collisionLegend.hidden = !showBoxes;
   renderCombatMetrics(stamp);
-  drawFight(context, canvas, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
-    arenaScreens.has(screen) ? finale : null, showBoxes);
+  updateArenaCamera(dt);
+  drawFight(context, arenaViewport, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
+    arenaScreens.has(screen) ? finale : null, showBoxes, cameraLeft);
   requestAnimationFrame(frame);
 }
 
@@ -1446,14 +1638,21 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('keyup', event => heldKeys.delete(event.code));
 function clearGameKeys() {
+  resetFightClock();
   heldKeys.clear();
   tappedKeys.clear();
   crouchedAttackKeys.clear();
   for (const fighter of fighters) clearCombatBuffer(fighter);
 }
-window.addEventListener('blur', () => {
+function suspendFight() {
+  lastFrame = 0;
   clearGameKeys();
   if (activeFight() && !paused) togglePause();
+}
+window.addEventListener('blur', suspendFight);
+document.addEventListener('visibilitychange', () => {
+  lastFrame = 0;
+  if (document.hidden) suspendFight();
 });
 view.action.addEventListener('click', activate);
 view.skipOpening.addEventListener('click', () => { unlockSound(); dismissOpening(); });
@@ -1490,6 +1689,7 @@ rosterView.fight.addEventListener('click', fightWithSelection);
 rosterView.arena.addEventListener('click', () => stepArena(1));
 for (const [index, card] of rosterView.players.entries()) {
   card.querySelector('.roster-ready').addEventListener('click', () => setRosterReady(index, !rosterReady[index]));
+  card.querySelector('.roster-variant').addEventListener('click', () => stepRosterVariant(index));
 }
 rosterView.tiles.style.setProperty('--roster-columns', rosterColumns);
 fighterRoster.forEach((fighter, slot) => {
@@ -1504,7 +1704,7 @@ fighterRoster.forEach((fighter, slot) => {
   image.draggable = false;
   const label = document.createElement('span');
   label.className = 'tile-name';
-  label.textContent = fighter.name;
+  label.textContent = fighter.shortName ?? fighter.name;
   tile.append(image, label);
   for (const [index, role] of ['first', 'second'].entries()) {
     const cursor = document.createElement('span');
@@ -1548,9 +1748,10 @@ document.addEventListener('fullscreenchange', () => {
   view.fullscreen.setAttribute('aria-pressed', String(fullscreen));
   view.fullscreen.textContent = fullscreen ? 'Выйти из полноэкранного режима' : 'Во весь экран';
 });
-view.stage.style.setProperty('--floor-position', (100 * floor / canvas.height) + '%');
+view.stage.style.setProperty('--floor-position', (100 * floor / arenaViewport.height) + '%');
 populateGuide();
 renderArena(arenas[arenaSlot]);
 resetArena();
-new ResizeObserver(([entry]) => resizeArena(entry.contentRect)).observe(view.stage);
+new ResizeObserver(([entry]) => resizePresentation(entry.contentRect)).observe(view.stage);
+window.addEventListener('resize', () => resizePresentation(view.stage.getBoundingClientRect()));
 requestAnimationFrame(frame);

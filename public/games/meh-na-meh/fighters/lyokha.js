@@ -58,5 +58,19 @@ registerFighter({
     description: 'Лёха отмечает место блокнотом. Камень открывает там разлом, и соперник проваливается.',
     duration: 3.02, beats: [[.16, 'lock'], [.38, 'stone'], [.56, 'rift'], [.85, 'verdict']],
     animation: 'protocol'
-  }
+  },
+  alternateFinishers: [
+    { name: 'Три нарушения', kind: 'Brutality', input: ['down','back','lowKick'],
+      description: 'Лёха наносит два быстрых удара блокнотом и завершает проверку мощным толчком.',
+      duration: 3.3, beats: [[.28,'rule'],[.44,'lock'],[.64,'verdict'],[.84,'fall']], animation: 'lyoBrutality' },
+    { name: 'Пропуск выдан', kind: 'Friendship', input: ['back','forward','lowKick'],
+      description: 'Лёха оформляет разрешение на проход, вручает сопернику пропуск и отдаёт честь.', line: 'Проходите, всё согласовано!',
+      duration: 3.8, beats: [[.25,'pick'],[.52,'lock'],[.77,'victory']], animation: 'lyoFriendship' },
+    { name: 'Ночной инспектор', kind: 'Animality', input: ['back','back','highPunch'],
+      description: 'Лёха становится филином, взлетает, пикирует на соперника с вытянутыми когтями и отбрасывает его.',
+      duration: 4.25, beats: [[.15,'animalMorph'],[.40,'animalHoot'],[.61,'heavy'],[.82,'fall']], animation: 'animality' },
+    { name: 'Детский пропуск', kind: 'Babality', input: ['forward','forward','highPunch'],
+      description: 'Лёха оформляет новый пропуск, соперник превращается в малыша, а инспектор отдаёт честь.', line: 'Теперь проход разрешён!',
+      duration: 3.8, beats: [[.22,'babyPoof'],[.46,'babyChime'],[.69,'babyGiggle']], animation: 'babality' }
+  ]
 });

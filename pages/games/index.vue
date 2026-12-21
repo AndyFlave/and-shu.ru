@@ -44,7 +44,7 @@ const games = [
     name: 'Мех на мех',
     path: '/games/meh-na-meh/index.html',
     cover: { src: '/games/meh-na-meh/assets/zastavka.webp', width: 1846, height: 852 },
-    description: 'Сямжинский файтинг на двоих. Шесть бойцов, две арены, клавиатура и геймпады Xbox.',
+    description: 'Сямжинский файтинг на двоих. Девять бойцов, четыре арены, клавиатура и геймпады Xbox.',
   },
   {
     name: 'Бронегниль',

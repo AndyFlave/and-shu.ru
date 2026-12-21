@@ -1,7 +1,7 @@
 export type AttackButton = 'highPunch' | 'lowPunch' | 'highKick' | 'lowKick'
 export type DirectionCommand = 'forward' | 'back' | 'down'
-export type MoveCommand = AttackButton | DirectionCommand
-export type ComboCommand = AttackButton | 'headbutt'
+export type MoveCommand = AttackButton | DirectionCommand | 'backHighKick'
+export type ComboCommand = AttackButton | 'headbutt' | 'backHighKick'
 export type NormalMoveId =
   | AttackButton | 'upper' | 'crouchPunch' | 'knee' | 'crouchKick' | 'trip'
   | 'airPunch' | 'airKick' | 'flipPunch' | 'flipKick'
@@ -19,6 +19,15 @@ export type SignaturePose =
   | 'swamp-plant' | 'swamp-rebound'
   | 'katana-reach' | 'katana-draw' | 'katana-load' | 'katana-release' | 'katana-raise' | 'katana-cut'
   | 'katana-swing' | 'katana-chop'
+  | 'bottle-windup' | 'bottle-swing' | 'bottle-recover' | 'point-shout' | 'drink'
+  | 'puddle-fall' | 'puddle-prone' | 'bottle-rise' | 'hangover-hook'
+  | 'spine-draw' | 'spine-swing' | 'spine-turn' | 'tea-drink' | 'tea-reveal'
+  | 'rope-coil' | 'rope-cast' | 'rope-pull' | 'wood-toss' | 'apple-toss'
+  | 'tea-sit' | 'wedding-return' | 'bike-mount' | 'bike-ram' | 'bike-skid'
+  | 'memory-wipe' | 'taunt-turn' | 'taunt-back' | 'coach-windup' | 'coach-slap' | 'coach-recover'
+  | 'headphones' | 'headphones-lost' | 'pot-rage' | 'rap-charge' | 'candy' | 'friendly-turn'
+  | `spin-ground-${1|2|3|4|5|6|7|8}` | `spin-air-${1|2|3|4|5|6|7|8}`
+  | `spin-low-${1|2|3|4|5|6}` | 'spin-rush-hit' | 'spin-rush-recover'
 export type MovePose =
   | SignaturePose | 'jab' | 'kick' | 'cast' | 'hook' | 'upper' | 'sweep' | 'trip'
   | 'drive' | 'hiccup' | 'reek' | 'summon' | 'ouroboros' | 'wet-ritual' | 'grabLow' | 'katana-throw' | 'katana-slash'
@@ -26,7 +35,7 @@ export type MovePose =
 
 type AttackLevel = 'high' | 'mid' | 'low' | 'overhead'
 type ImpactVisual = 'mire' | 'verdict' | 'scruff' | 'shag' | 'shoulder' | 'rule' | 'clipboard' | 'feedback' | 'microphone'
-  | 'hiccup' | 'serpent' | 'katana' | 'thread-trip' | 'swamp-spit'
+  | 'hiccup' | 'serpent' | 'katana' | 'thread-trip' | 'swamp-spit' | 'bottle' | 'spine' | 'bike' | 'wood' | 'apple' | 'spinKick'
 export type AssistAction = 'swipe' | 'dash' | 'leap' | 'roll'
 export type ReachLimb = 'arm' | 'leg'
 
@@ -35,6 +44,7 @@ interface MoveTiming {
   readonly startup: number
   readonly active: number
   readonly recovery: number
+  readonly provocation?: boolean
 }
 
 interface HitDamage {
@@ -60,9 +70,22 @@ export interface ContactMove extends MoveTiming, HitDamage {
   readonly throw?: boolean
   readonly grip?: boolean
   readonly airOnly?: boolean
+  readonly airAllowed?: boolean
   readonly swampDive?: boolean
   readonly swampFollowUp?: boolean
   readonly uppercut?: boolean
+  readonly hitsProne?: boolean
+  readonly meterCost?: number
+  readonly bleed?: boolean
+  readonly hangover?: boolean
+  readonly respectRush?: boolean
+  readonly puddleOnHit?: boolean
+  readonly edGrapple?: 'rope' | 'ropeEx' | 'wedding'
+  readonly staminaCost?: number
+  readonly edBikeObstacle?: boolean
+  readonly potKick?: 'ground' | 'air' | 'low' | 'rush'
+  readonly potRap?: boolean
+  readonly potSlap?: boolean
 }
 
 interface ProjectileMove extends MoveTiming, HitDamage {
@@ -71,6 +94,7 @@ interface ProjectileMove extends MoveTiming, HitDamage {
   readonly projectileRange?: number
   readonly projectileBand?: number
   readonly projectileToEdge?: boolean
+  readonly launch?: number
   readonly lob?: { readonly riseSpeed: number; readonly gravity: number }
   readonly hitsProne?: boolean
   readonly charge?: { readonly max: number; readonly damage: number; readonly projectile: number;
@@ -78,7 +102,8 @@ interface ProjectileMove extends MoveTiming, HitDamage {
 }
 
 type SpawnMove = MoveTiming & (
-  | { readonly spawn: 'cloud' | 'hiccup' | 'summon' | 'ouroboros' | 'wetBrood' | 'wetAnchor' | 'anchor' | 'arthur' | 'portal' }
+  | { readonly spawn: 'cloud' | 'hiccup' | 'summon' | 'ouroboros' | 'wetBrood' | 'wetAnchor' | 'anchor' | 'arthur' | 'portal'
+      | 'kosyakDrink' | 'kosyakShout' | 'kosyakPuddle' | 'edTea' | 'potMemory' | 'potTaunt' | 'potBan' }
   | { readonly spawn: 'blink'; readonly distance: number }
   | { readonly spawn: 'rage'; readonly damageThreshold: number; readonly duration: number;
       readonly damageMultiplier: number; readonly speedMultiplier: number; readonly headbutt?: ContactMove;
@@ -111,12 +136,26 @@ export interface ComboDefinition {
   readonly finish: Partial<ContactMove>
   readonly damageLimit?: number
   readonly catSteps?: Readonly<Partial<Record<number, AssistAction>>>
+  readonly steps?: Readonly<Partial<Record<number, Partial<ContactMove>>>>
+  readonly furyOnly?: boolean
+  readonly respectRoute?: boolean
+  readonly teaOnly?: boolean
+  readonly potMemoryOnly?: boolean
 }
 
 export type FinisherAnimation = 'hiccup' | 'serpent' | 'thread' | 'scruff' | 'protocol' | 'broadcast'
+  | 'kosyakFatality' | 'kosyakBrutality' | 'kosyakFriendship'
+  | 'edFatality' | 'edBrutality' | 'edFriendship'
+  | 'potFatality' | 'potBrutality' | 'potFriendship'
+  | 'nikBrutality' | 'nikFriendship' | 'shuBrutality' | 'shuFriendship'
+  | 'katBrutality' | 'katFriendship' | 'tanBrutality' | 'tanFriendship'
+  | 'lyoBrutality' | 'lyoFriendship' | 'sanBrutality' | 'sanFriendship' | 'animality' | 'babality'
 type FinisherSound =
   | 'hiccup' | 'hiccupLow' | 'fall' | 'serpent' | 'serpentFire' | 'anchor' | 'catleap'
   | 'catswipe' | 'shag' | 'launcher' | 'lock' | 'stone' | 'rift' | 'verdict' | 'blink' | 'stageFeedback'
+  | 'heavy' | 'trip' | 'mire' | 'pick' | 'potKickWhoosh' | 'victory' | 'land' | 'swampStomp' | 'headbutt' | 'katana' | 'rule' | 'micLift'
+  | 'animalMorph' | 'animalCroak' | 'animalHiss' | 'animalGrowl' | 'animalHoot' | 'animalWing' | 'animalBoar' | 'animalStag'
+  | 'babyPoof' | 'babyChime' | 'babyGiggle'
 
 export interface FinisherDefinition {
   readonly name: string
@@ -125,11 +164,23 @@ export interface FinisherDefinition {
   readonly duration: number
   readonly beats: readonly (readonly [progress: number, sound: FinisherSound])[]
   readonly animation: FinisherAnimation
+  readonly kind?: 'Brutality' | 'Friendship' | 'Animality' | 'Babality'
+  readonly line?: string
+}
+
+export interface DrunkVariant {
+  readonly name: string
+  readonly initial: number
+  readonly selfHitChance: number
+  readonly damage: number
+  readonly defense: number
+  readonly fury: number
 }
 
 export interface FighterDefinition {
   readonly id: string
   readonly name: string
+  readonly shortName?: string
   readonly line: string
   readonly lore: string
   readonly style: string
@@ -157,5 +208,8 @@ export interface FighterDefinition {
   readonly abilities: readonly AbilityDefinition[]
   readonly combos: readonly ComboDefinition[]
   readonly reviveHealth?: number
+  readonly drunkVariants?: readonly DrunkVariant[]
+  readonly provocativeCostume?: boolean
+  readonly alternateFinishers?: readonly FinisherDefinition[]
   readonly finisher: FinisherDefinition
 }

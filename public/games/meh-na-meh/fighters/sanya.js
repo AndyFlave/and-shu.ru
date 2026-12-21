@@ -58,5 +58,19 @@ registerFighter({
     description: 'Саня орёт в микрофон. Помехи рвут сигнал, и соперник исчезает в обрывках изображения.',
     duration: 2.94, beats: [[.19, 'blink'], [.41, 'stageFeedback'], [.63, 'blink'], [.83, 'lock']],
     animation: 'broadcast'
-  }
+  },
+  alternateFinishers: [
+    { name: 'На бис до упора', kind: 'Brutality', input: ['down','back','lowKick'],
+      description: 'Саня подхватывает соперника микрофоном, пробивает серией ударов и финальной звуковой волной.',
+      duration: 3.4, beats: [[.24,'micLift'],[.43,'heavy'],[.63,'stageFeedback'],[.84,'fall']], animation: 'sanBrutality' },
+    { name: 'Эммафест для двоих', kind: 'Friendship', input: ['back','forward','lowKick'],
+      description: 'Саня протягивает микрофон сопернику, они поют вместе под сценическими огнями.', line: 'Мокрые сплетни на бис!',
+      duration: 3.8, beats: [[.25,'pick'],[.52,'lock'],[.77,'victory']], animation: 'sanFriendship' },
+    { name: 'Сорока на Эммафесте', kind: 'Animality', input: ['back','back','highPunch'],
+      description: 'Саня превращается в гигантскую сороку, налетает с пронзительным криком и сбивает соперника.',
+      duration: 4.25, beats: [[.15,'animalMorph'],[.40,'animalWing'],[.61,'heavy'],[.82,'fall']], animation: 'animality' },
+    { name: 'Первый утренник', kind: 'Babality', input: ['forward','forward','highPunch'],
+      description: 'Саня объявляет утренник в микрофон, соперник становится малышом, и Саня радостно машет ему.', line: 'Первый утренник на бис!',
+      duration: 3.8, beats: [[.22,'babyPoof'],[.46,'babyChime'],[.69,'babyGiggle']], animation: 'babality' }
+  ]
 });
