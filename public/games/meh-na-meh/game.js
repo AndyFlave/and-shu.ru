@@ -23,7 +23,9 @@ const arenas = [
     width: 1875, background: 'kvartira-panorama.webp', backgroundAspect: 2072 / 564, healthBonuses: { katyukha: 15 } },
   { id: 'lesopunkt', name: 'Лесопункт', music: soundtrack('lesopunkt-boy'), snow: true, backgroundAspect: 1672 / 941 },
   { id: 'u-reno', name: 'У Renault', music: soundtrack('holodnyy-motor'), snow: true, backgroundAspect: 1672 / 941 },
-  { id: 'zimniy-dvor', name: 'Зимний двор', music: soundtrack('dvorovaya-pogonya'), snow: true, backgroundAspect: 1672 / 941 }
+  { id: 'zimniy-dvor', name: 'Зимний двор', music: soundtrack('dvorovaya-pogonya'), snow: true, backgroundAspect: 1672 / 941 },
+  { id: 'love-craft', name: 'Love Craft', music: soundtrack('love-craft-night'), snow: false,
+    width: 1875, background: 'love-craft-panorama.webp', backgroundAspect: 2172 / 724 }
 ];
 const roundTiming = { settle: .44, hold: 2.45, fadeIn: .28, fadeOut: .36 };
 const keymap = [
