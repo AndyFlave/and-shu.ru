@@ -193,21 +193,21 @@ const potFriendSprites = new Map(fighterRoster.filter(model => model.id !== 'pot
   const image = createFighterArtImage(model, 'friend-back', model.id);
   return [model.id,image];
 }));
-const ouroborosSprite = createGameImage('assets/ouroboros-beast.webp');
+const ouroborosSprite = createFighterResource('shushun', 'assets/ouroboros-beast.webp');
 const wetRunFrames = ['run-one', 'run-two', 'run-three', 'run-four'];
 const wetChildSprites = Object.fromEntries([...wetRunFrames, 'high', 'leap', 'crawl', 'rise'].map(pose => {
-  const image = createGameImage('assets/wet-child-' + pose + '.webp');
+  const image = createFighterResource('shushun', 'assets/wet-child-' + pose + '.webp');
   return [pose, image];
 }));
 const arthurSprites = Object.fromEntries(Object.keys(arthurAssists).map(action => {
-  const image = createGameImage('assets/arthur-' + action + '.webp');
+  const image = createFighterResource('katyukha', 'assets/arthur-' + action + '.webp');
   return [action, image];
 }));
-const ragingArthurSprite = createGameImage('assets/arthur-rage.webp');
-const katanaSprite = createGameImage('assets/tanya-katana-weapon.webp');
-const katanaScabbard = createGameImage('assets/tanya-katana-scabbard.webp');
+const ragingArthurSprite = createFighterResource('katyukha', 'assets/arthur-rage.webp');
+const katanaSprite = createFighterResource('tanya', 'assets/tanya-katana-weapon.webp');
+const katanaScabbard = createFighterResource('tanya', 'assets/tanya-katana-scabbard.webp');
 const edProps = Object.fromEntries(['bike', 'wood', 'apple', 'tea'].map(name => {
-  const image = createGameImage('assets/eluardo-prop-' + name + '.webp');
+  const image = createFighterResource('eluardo', 'assets/eluardo-prop-' + name + '.webp');
   return [name, image];
 }));
 

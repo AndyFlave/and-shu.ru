@@ -53,6 +53,28 @@ test('art variants can override an individual pose while sharing the base art an
   assert.equal(result.sameImage, true)
 })
 
+test('special effect textures belong only to the fighter whose moves and finishers use them', () => {
+  const context = loadRoster()
+  const groups = runInContext(`
+    Object.entries({
+      shushun: [...Object.values(wetChildSprites), ouroborosSprite],
+      katyukha: [...Object.values(arthurSprites), ragingArthurSprite],
+      tanya: [katanaSprite, katanaScabbard],
+      eluardo: Object.values(edProps)
+    }).map(([id, effects]) => ({
+      id,
+      count: effects.length,
+      owners: effects.map(effect => [...fighterArtImages]
+        .filter(([, images]) => [...images.values()].includes(effect))
+        .map(([owner]) => owner))
+    }))
+  `, context)
+  assert.equal(groups.reduce((sum, group) => sum + group.count, 0), 20)
+  for (const group of groups) {
+    for (const owners of group.owners) assert.deepEqual(Array.from(owners), [group.id])
+  }
+})
+
 test('expanded arena camera follows both fighters, respects world edges and preserves the viewport width', () => {
   const context = loadCombat()
   const result = runInContext(`
@@ -179,7 +201,7 @@ test('a fighter with an authored retreat clip progresses through its own poses i
       const walkBackward = {cycleDistance: 100, pivot: .5, frames: [
         {pose: 'walk-backward-1', distance: 0}, {pose: 'walk-backward-2', distance: 50}
       ]};
-      const model = {...fighterRoster[0], walkBackward};
+      const model = {...fighterRoster[1], walkBackward};
       const fighter = {model, hp:125, x:100-50*face, lastX:100, y:floor, vy:0,
         face, walkFacing:face, walking:true, walkDirection:-1};
       advanceLocomotion(fighter,1/120);
@@ -192,6 +214,34 @@ test('a fighter with an authored retreat clip progresses through its own poses i
     assert.equal(sample.distance, 50)
     assert.equal(sample.clip, true)
   }
+})
+
+test('locomotion uses each fighter’s own stride length and authored frame sequence', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    (() => {
+      const nikitos = fighterRoster[0];
+      const shushun = {...fighterRoster[1], walkForward: {
+        cycleDistance: 160, pivot: .48,
+        frames: [
+          {pose:'walk-forward-1',distance:0},
+          {pose:'walk-forward-2',distance:40},
+          {pose:'walk-forward-3',distance:80},
+          {pose:'walk-forward-4',distance:120}
+        ]
+      }};
+      return [nikitos,shushun].map(model => {
+        const actor = {model, hp:125, x:140, lastX:100, y:floor, vy:0, face:1,
+          walkFacing:1, walking:true, walkDirection:1, walkClip:model.walkForward, walkDistance:0};
+        advanceLocomotion(actor,1/120);
+        return {id:model.id, cycle:actor.walkClip.cycleDistance, pose:locomotionFrame(actor).pose};
+      });
+    })()
+  `, context)
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), [
+    { id: 'nikitos', cycle: 216, pose: 'walk-forward-3' },
+    { id: 'shushun', cycle: 160, pose: 'walk-forward-2' }
+  ])
 })
 
 test('walking and running settle into the stance while blocked, resume immediately, and yield to an attack', () => {

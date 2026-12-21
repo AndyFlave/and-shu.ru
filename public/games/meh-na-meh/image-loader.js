@@ -77,10 +77,13 @@ function releaseGameImage(image) {
 
 const fighterArtImages = new Map();
 
-function createFighterArtImage(model, pose, prefix) {
-  const source = fighterArtPath(model, pose, prefix);
-  if (!fighterArtImages.has(model.id)) fighterArtImages.set(model.id, new Map());
-  const images = fighterArtImages.get(model.id);
+function createFighterResource(id, source) {
+  if (!fighterArtImages.has(id)) fighterArtImages.set(id, new Map());
+  const images = fighterArtImages.get(id);
   if (!images.has(source)) images.set(source, createGameImage(source));
   return images.get(source);
+}
+
+function createFighterArtImage(model, pose, prefix) {
+  return createFighterResource(model.id, fighterArtPath(model, pose, prefix));
 }

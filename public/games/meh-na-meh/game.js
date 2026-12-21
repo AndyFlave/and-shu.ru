@@ -16,12 +16,14 @@ const defaultMaxHealth = 125;
 const openingDuration = 3.25;
 const finishWindow = 5.5;
 const rosterColumns = Math.ceil(Math.sqrt(fighterRoster.length));
+const musicExtension = document.createElement('audio').canPlayType('audio/flac') ? '.flac' : '.wav';
+const soundtrack = name => 'assets/' + name + musicExtension;
 const arenas = [
-  { id: 'kvartira', name: 'Квартира', music: 'assets/kvartirny-shum.wav', snow: false,
+  { id: 'kvartira', name: 'Квартира', music: soundtrack('kvartirny-shum'), snow: false,
     width: 1875, background: 'kvartira-panorama.webp', backgroundAspect: 2072 / 564, healthBonuses: { katyukha: 15 } },
-  { id: 'lesopunkt', name: 'Лесопункт', music: 'assets/lesopunkt-boy.wav', snow: true, backgroundAspect: 1672 / 941 },
-  { id: 'u-reno', name: 'У Renault', music: 'assets/holodnyy-motor.wav', snow: true, backgroundAspect: 1672 / 941 },
-  { id: 'zimniy-dvor', name: 'Зимний двор', music: 'assets/dvorovaya-pogonya.wav', snow: true, backgroundAspect: 1672 / 941 }
+  { id: 'lesopunkt', name: 'Лесопункт', music: soundtrack('lesopunkt-boy'), snow: true, backgroundAspect: 1672 / 941 },
+  { id: 'u-reno', name: 'У Renault', music: soundtrack('holodnyy-motor'), snow: true, backgroundAspect: 1672 / 941 },
+  { id: 'zimniy-dvor', name: 'Зимний двор', music: soundtrack('dvorovaya-pogonya'), snow: true, backgroundAspect: 1672 / 941 }
 ];
 const roundTiming = { settle: .44, hold: 2.45, fadeIn: .28, fadeOut: .36 };
 const keymap = [
@@ -123,7 +125,7 @@ const controlGroups = [
     ['Пауза', ['pause']], ['Справочник приёмов', ['moves']]
   ]]
 ];
-const selectionTrack = new Audio('assets/vybor-boytsov.wav');
+const selectionTrack = new Audio(soundtrack('vybor-boytsov'));
 selectionTrack.loop = true;
 selectionTrack.volume = .43;
 selectionTrack.preload = 'none';
@@ -212,8 +214,11 @@ function updateArenaCamera(dt, renderFraction = 1) {
   const width = showingBattle ? worldWidth : arenaWorldWidth(arena, arenaViewport.width);
   const center = showingBattle ? (cameraLeft + renderViewport.width / 2 - arenaBounds.left) / width : .5;
   const panorama = fitArenaPanorama(stageSize.width, stageSize.height, width, arena.backgroundAspect, center, renderViewport.width);
-  view.stage.style.setProperty('--arena-background-size', panorama.width + 'px auto');
-  view.stage.style.setProperty('--arena-background-x', panorama.position * 100 + '%');
+  const style = view.stage.style;
+  const size = panorama.width + 'px auto';
+  const position = panorama.position * 100 + '%';
+  if (style.getPropertyValue('--arena-background-size') !== size) style.setProperty('--arena-background-size', size);
+  if (style.getPropertyValue('--arena-background-x') !== position) style.setProperty('--arena-background-x', position);
 }
 
 function constrainFighterDistance(previous) {
@@ -745,16 +750,15 @@ async function prepareMatchArt(selection, arena) {
   const poses = ids.flatMap(id => Object.values(fighterSprites.get(id)));
   const fightersArt = ids.flatMap(id => [...fighterArtImages.get(id).values()]);
   const background = createGameImage('assets/' + (arena.background ?? arena.id + '.webp'));
-  const images = new Set([...fightersArt, ...Object.values(wetChildSprites), ...Object.values(arthurSprites),
-    ...Object.values(edProps), ouroborosSprite, ragingArthurSprite, katanaSprite, katanaScabbard, background]);
+  const images = new Set([...fightersArt, background]);
   await Promise.all([...images].map(loadGameImage));
   if (rosterPreparation === selection) {
     for (const pose of poses) spriteSilhouette(pose);
   }
 }
 
-function releaseUnusedFighterArt() {
-  const keep = new Set([...lineup, ...(rosterPreparation ?? [])].map(slot => fighterRoster[slot].id));
+function releaseUnusedFighterArt(selection = lineup) {
+  const keep = new Set([...selection, ...(rosterPreparation ?? [])].map(slot => fighterRoster[slot].id));
   for (const [id, images] of fighterArtImages) {
     if (keep.has(id)) continue;
     const idle = fighterSprites.get(id).idle;
@@ -770,6 +774,7 @@ async function fightWithSelection() {
   const variants = [...rosterVariants];
   const selectedArena = rosterArena;
   rosterPreparation = selection;
+  if (rosterReturn === 'menu') releaseUnusedFighterArt(selection);
   renderRoster();
   try {
     await prepareMatchArt(selection, arenas[selectedArena]);
