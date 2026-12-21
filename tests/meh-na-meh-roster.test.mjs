@@ -198,20 +198,18 @@ test('a fighter with an authored retreat clip progresses through its own poses i
   const context = loadCombat()
   const result = runInContext(`
     [1, -1].map(face => {
-      const walkBackward = {cycleDistance: 100, pivot: .5, frames: [
-        {pose: 'walk-backward-1', distance: 0}, {pose: 'walk-backward-2', distance: 50}
-      ]};
-      const model = {...fighterRoster[1], walkBackward};
-      const fighter = {model, hp:125, x:100-50*face, lastX:100, y:floor, vy:0,
-        face, walkFacing:face, walking:true, walkDirection:-1};
+      const model = fighterRoster[1];
+      const walkBackward = model.walkBackward;
+      const fighter = {model, hp:125, x:100-30*face, lastX:100, y:floor, vy:0,
+        face, walkFacing:face, walking:true, walkDirection:-1, walkClip:walkBackward, walkDistance:0};
       advanceLocomotion(fighter,1/120);
       return {pose:locomotionFrame(fighter).pose, distance:fighter.walkDistance,
         clip:fighter.walkClip === walkBackward};
     })
   `, context)
   for (const sample of result) {
-    assert.equal(sample.pose, 'walk-backward-2')
-    assert.equal(sample.distance, 50)
+    assert.equal(sample.pose, 'walk-backward-3')
+    assert.equal(sample.distance, 30)
     assert.equal(sample.clip, true)
   }
 })
@@ -221,15 +219,7 @@ test('locomotion uses each fighter’s own stride length and authored frame sequ
   const result = runInContext(`
     (() => {
       const nikitos = fighterRoster[0];
-      const shushun = {...fighterRoster[1], walkForward: {
-        cycleDistance: 160, pivot: .48,
-        frames: [
-          {pose:'walk-forward-1',distance:0},
-          {pose:'walk-forward-2',distance:40},
-          {pose:'walk-forward-3',distance:80},
-          {pose:'walk-forward-4',distance:120}
-        ]
-      }};
+      const shushun = fighterRoster[1];
       return [nikitos,shushun].map(model => {
         const actor = {model, hp:125, x:140, lastX:100, y:floor, vy:0, face:1,
           walkFacing:1, walking:true, walkDirection:1, walkClip:model.walkForward, walkDistance:0};
@@ -240,8 +230,43 @@ test('locomotion uses each fighter’s own stride length and authored frame sequ
   `, context)
   assert.deepEqual(JSON.parse(JSON.stringify(result)), [
     { id: 'nikitos', cycle: 216, pose: 'walk-forward-3' },
-    { id: 'shushun', cycle: 160, pose: 'walk-forward-2' }
+    { id: 'shushun', cycle: 192, pose: 'walk-forward-4' }
   ])
+})
+
+test('both authored fighters crouch, rise and turn without delaying input or overriding combat poses', () => {
+  const context = loadCombat()
+  const results = JSON.parse(runInContext(`JSON.stringify(fighterRoster.slice(0, 2).map(model => {
+    const fighter = {model, hp:125, x:100, y:floor, vy:0, face:1,
+      stanceFacing:1, stanceCrouch:0, stanceTurn:0, crouch:false};
+    const poses = () => {
+      const result = [];
+      for (let i=0; i<15; i++) {
+        advanceStance(fighter, 1/120);
+        result.push(stanceFrame(fighter)?.pose ?? (fighter.crouch ? 'guard' : 'idle'));
+      }
+      return [...new Set(result)];
+    };
+    fighter.crouch = true;
+    const down = poses();
+    fighter.crouch = false;
+    const up = poses();
+    fighter.face = -1;
+    const turn = poses();
+    fighter.face = 1;
+    advanceStance(fighter, 1/120);
+    fighter.strike = {move:{}};
+    const interrupted = stanceFrame(fighter);
+    advanceStance(fighter, 1/120);
+    return {down, up, turn, interrupted, turnRemaining:fighter.stanceTurn};
+  }))`, context))
+  for (const result of results) {
+    assert.deepEqual(result.down, ['crouch-transition-1', 'crouch-transition-2', 'guard'])
+    assert.deepEqual(result.up, ['crouch-transition-2', 'crouch-transition-1', 'idle'])
+    assert.deepEqual(result.turn, ['stance-turn', 'idle'])
+    assert.equal(result.interrupted, null)
+    assert.equal(result.turnRemaining, 0)
+  }
 })
 
 test('walking and running settle into the stance while blocked, resume immediately, and yield to an attack', () => {

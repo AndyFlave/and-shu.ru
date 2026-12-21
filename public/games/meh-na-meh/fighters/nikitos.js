@@ -46,6 +46,13 @@ registerFighter({
       { pose: 'run-settle-2', pivot: .5021 }
     ]
   },
+  stanceTransitions: {
+    crouch: [
+      { pose: 'crouch-transition-1', pivot: .62951 },
+      { pose: 'crouch-transition-2', pivot: .56173 }
+    ],
+    turn: { pose: 'stance-turn', pivot: .49441 }
+  },
   grabbedPose: 'hiccup-ready',
   poseRotation: { drive: .22 },
   speed: 294, airSpeed: 412, jump: 1104, width: 23, height: 153, spark: '#ecc783', throwStyle: 'shoulder',

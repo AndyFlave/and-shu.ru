@@ -191,6 +191,14 @@ export interface LocomotionClip {
   }[]
 }
 
+export interface StanceTransitions {
+  readonly crouch: readonly {
+    readonly pose: `crouch-transition-${number}`
+    readonly pivot: number
+  }[]
+  readonly turn: { readonly pose: 'stance-turn'; readonly pivot: number }
+}
+
 export interface FighterDefinition {
   readonly id: string
   readonly name: string
@@ -217,6 +225,7 @@ export interface FighterDefinition {
   readonly walkForward?: LocomotionClip
   readonly walkBackward?: LocomotionClip
   readonly runForward?: LocomotionClip
+  readonly stanceTransitions?: StanceTransitions
   readonly specialPoses?: readonly SignaturePose[]
   readonly grabbedPose?: SignaturePose
   readonly poseRotation?: Readonly<Partial<Record<MovePose, number>>>

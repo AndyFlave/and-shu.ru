@@ -263,6 +263,7 @@ function resetArena() {
       takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
       knock: 0, stun: 0, flash: 0, stride: 0,
       walkDirection: 0, walkClip: null, walkDistance: null, walkTransition: null, walkFacing: index ? -1 : 1,
+      stanceFacing: index ? -1 : 1, stanceCrouch: 0, stanceTurn: 0,
       crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
       stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
       rageMove: model.abilities.find(ability => ability.move.spawn === 'rage')?.move,
@@ -1435,7 +1436,10 @@ function tickCombat(dt, inputs) {
   constrainFighterDistance(positions);
   for (const fighter of fighters) advanceStrike(fighter, dt);
   constrainFighterDistance(positions);
-  for (const fighter of fighters) advanceLocomotion(fighter, dt);
+  for (const fighter of fighters) {
+    advanceLocomotion(fighter, dt);
+    advanceStance(fighter, dt);
+  }
   const hits = fighters.map((fighter, index) => strikeHit(fighter, fighters[1 - index])).filter(Boolean);
   flyProjectiles(dt, hits);
   flyHazards(dt, hits);

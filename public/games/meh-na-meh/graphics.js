@@ -184,7 +184,8 @@ const fighterSprites = new Map(fighterRoster.map(fighter => [
   fighter.id,
   Object.fromEntries([...commonPoses, ...(fighter.specialPoses ?? []),
     ...fighterLocomotionClips(fighter).flatMap(clip =>
-      [...clip.frames, ...(clip.settle ?? [])].map(frame => frame.pose))].map(pose => {
+      [...clip.frames, ...(clip.settle ?? [])].map(frame => frame.pose)),
+    ...(fighter.stanceTransitions ? [...fighter.stanceTransitions.crouch, fighter.stanceTransitions.turn].map(frame => frame.pose) : [])].map(pose => {
     const image = createFighterArtImage(fighter, pose);
     return [pose, image];
   }))
@@ -320,6 +321,18 @@ function locomotionFrame(fighter) {
   return { pose: frame.pose, pivot: frame.pivot ?? clip.pivot };
 }
 
+function stanceFrame(fighter) {
+  const transitions = fighter.model.stanceTransitions;
+  if (!transitions || !canAnimateStance(fighter)) return null;
+  const progress = fighter.stanceCrouch;
+  if (progress > 0 && progress < 1) {
+    const index = Math.floor(progress * transitions.crouch.length);
+    return transitions.crouch[index];
+  }
+  if (!fighter.crouch && fighter.stanceTurn > 0) return transitions.turn;
+  return null;
+}
+
 function renderLocomotionX(fighter, fraction) {
   if (fraction === 1 || fighter.previousTickX === undefined ||
       (!locomotionFrame(fighter) && !(fighter.bodyPushed && canAnimateLocomotion(fighter)))) return fighter.x;
@@ -387,7 +400,8 @@ function fighterFrame(fighter, staggerTime = null) {
   } else if (!fighter.hp || fighter.downed || (reaction?.kind !== 'guard' && reaction && !strike && !fighter.takeoff)) {
     pose = !fighter.hp || fighter.downed || !grounded(fighter) ? 'hit-air' : 'hit-back';
   }
-  const walkCandidate = pose === 'idle' ? locomotionFrame(fighter) : null;
+  const stance = !strike && staggerTime === null && (pose === 'idle' || pose === 'guard') ? stanceFrame(fighter) : null;
+  const walkCandidate = stance ?? (pose === 'idle' ? locomotionFrame(fighter) : null);
   const walk = walkCandidate && sprites[walkCandidate.pose]?.naturalWidth ? walkCandidate : null;
   if (walk) pose = walk.pose;
   if (!sprites[pose]?.naturalWidth) pose = 'idle';

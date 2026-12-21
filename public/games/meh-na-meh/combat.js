@@ -692,10 +692,33 @@ function beginLocomotionTransition(fighter, clip, mode) {
   fighter.walkTransition = { clip, mode, elapsed, duration };
 }
 
-function canAnimateLocomotion(fighter) {
+function canAnimateStance(fighter) {
   return Boolean(fighter.hp && grounded(fighter) && !fighter.wetRitual && !fighter.strike && !fighter.stun &&
-    !fighter.downed && !fighter.guard && !fighter.crouch && !fighter.takeoff && !fighter.landing &&
+    !fighter.downed && !fighter.guard && !fighter.takeoff && !fighter.landing &&
     !fighter.throwFrame && !fighter.anchorBind && !fighter.backstep);
+}
+
+function canAnimateLocomotion(fighter) {
+  return !fighter.crouch && canAnimateStance(fighter);
+}
+
+function advanceStance(fighter, dt) {
+  if (!fighter.model.stanceTransitions) return;
+  const target = Number(Boolean(fighter.crouch));
+  if (!canAnimateStance(fighter)) {
+    fighter.stanceFacing = fighter.face;
+    fighter.stanceCrouch = target;
+    fighter.stanceTurn = 0;
+    return;
+  }
+  const progress = fighter.stanceCrouch ?? target;
+  fighter.stanceCrouch = fighter.walking && !fighter.crouch ? 0 :
+    progress + clamp(target - progress, -dt / .10, dt / .10);
+  if (fighter.stanceFacing !== undefined && fighter.stanceFacing !== fighter.face && !fighter.crouch) {
+    fighter.stanceTurn = .075;
+  }
+  fighter.stanceFacing = fighter.face;
+  fighter.stanceTurn = fighter.crouch ? 0 : Math.max(0, (fighter.stanceTurn ?? 0) - dt);
 }
 
 function advanceLocomotion(fighter, dt) {

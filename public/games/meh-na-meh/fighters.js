@@ -163,5 +163,12 @@ function registerFighter(fighter) {
       throw new RangeError('Invalid locomotion clip for fighter: ' + fighter.id);
     }
   }
+  if (fighter.stanceTransitions) {
+    const { crouch, turn } = fighter.stanceTransitions;
+    if (!crouch.length || [...crouch, turn].some(frame =>
+      !Number.isFinite(frame.pivot) || frame.pivot < 0 || frame.pivot > 1)) {
+      throw new RangeError('Invalid stance transitions for fighter: ' + fighter.id);
+    }
+  }
   fighterRoster.push(fighter);
 }

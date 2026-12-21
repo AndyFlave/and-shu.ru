@@ -9,6 +9,72 @@ registerFighter({
   specialName: 'Уроборос из тины · Зов мокрых детей', maxHealth: 125, reviveHealth: 30,
   specialPoses: ['serpent-guide', 'serpent-lift', 'serpent-toss', 'spit-up', 'swamp-dive', 'swamp-grab', 'swamp-stomp',
     'swamp-plant', 'swamp-rebound', 'serpent-pull', 'serpent-backswing', 'serpent-roll', 'soaked', 'swamp-melt', 'swamp-pool'],
+  walkForward: {
+    cycleDistance: 192, pivot: .5,
+    frames: [
+      { pose: 'walk-forward-1', distance: 0, pivot: .45408 },
+      { pose: 'walk-forward-2', distance: 16, pivot: .53958 },
+      { pose: 'walk-forward-3', distance: 32, pivot: .51706 },
+      { pose: 'walk-forward-4', distance: 48, pivot: .47303 },
+      { pose: 'walk-forward-5', distance: 64, pivot: .48099 },
+      { pose: 'walk-forward-6', distance: 80, pivot: .49262 },
+      { pose: 'walk-forward-7', distance: 96, pivot: .50524 },
+      { pose: 'walk-forward-8', distance: 112, pivot: .49602 },
+      { pose: 'walk-forward-9', distance: 128, pivot: .45914 },
+      { pose: 'walk-forward-10', distance: 144, pivot: .46414 },
+      { pose: 'walk-forward-11', distance: 160, pivot: .47213 },
+      { pose: 'walk-forward-12', distance: 176, pivot: .48476 }
+    ],
+    settle: [
+      { pose: 'walk-settle-1', pivot: .62069 },
+      { pose: 'walk-settle-2', pivot: .48817 }
+    ]
+  },
+  walkBackward: {
+    cycleDistance: 180, pivot: .5,
+    frames: [
+      { pose: 'walk-backward-1', distance: 0, pivot: .55429 },
+      { pose: 'walk-backward-2', distance: 15, pivot: .46731 },
+      { pose: 'walk-backward-3', distance: 30, pivot: .46212 },
+      { pose: 'walk-backward-4', distance: 45, pivot: .46768 },
+      { pose: 'walk-backward-5', distance: 60, pivot: .44595 },
+      { pose: 'walk-backward-6', distance: 75, pivot: .55255 },
+      { pose: 'walk-backward-7', distance: 90, pivot: .39601 },
+      { pose: 'walk-backward-8', distance: 105, pivot: .37708 },
+      { pose: 'walk-backward-9', distance: 120, pivot: .43774 },
+      { pose: 'walk-backward-10', distance: 135, pivot: .44071 },
+      { pose: 'walk-backward-11', distance: 150, pivot: .52181 },
+      { pose: 'walk-backward-12', distance: 165, pivot: .52457 }
+    ],
+    settle: [
+      { pose: 'walk-backward-settle-1', pivot: .50969 },
+      { pose: 'walk-backward-settle-2', pivot: .4882 }
+    ]
+  },
+  runForward: {
+    cycleDistance: 224, pivot: .5,
+    frames: [
+      { pose: 'run-forward-1', distance: 0, pivot: .58167 },
+      { pose: 'run-forward-2', distance: 28, pivot: .60536 },
+      { pose: 'run-forward-3', distance: 56, pivot: .55 },
+      { pose: 'run-forward-4', distance: 84, pivot: .58462 },
+      { pose: 'run-forward-5', distance: 112, pivot: .58356 },
+      { pose: 'run-forward-6', distance: 140, pivot: .56272 },
+      { pose: 'run-forward-7', distance: 168, pivot: .60082 },
+      { pose: 'run-forward-8', distance: 196, pivot: .57572 }
+    ],
+    settle: [
+      { pose: 'run-settle-1', pivot: .71496 },
+      { pose: 'run-settle-2', pivot: .5896 }
+    ]
+  },
+  stanceTransitions: {
+    crouch: [
+      { pose: 'crouch-transition-1', pivot: .64052 },
+      { pose: 'crouch-transition-2', pivot: .53101 }
+    ],
+    turn: { pose: 'stance-turn', pivot: .53313 }
+  },
   speed: 244, airSpeed: 394, jump: 1091, width: 37, height: 146, spark: '#a1e4d6', throwStyle: 'heave',
   moves: buildNormals({
     highPunch: { reach: 100, startup: .10, damage: 8 },
