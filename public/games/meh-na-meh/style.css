@@ -106,6 +106,7 @@ h1 em { color: var(--amber); font-style: normal; }
 .collision-legend { position: absolute; z-index: 3; left: clamp(9px, 2.4vw, 28px); bottom: 45px; max-width: calc(100% - 24px); margin: 0; padding: 6px 9px; display: flex; flex-wrap: wrap; gap: .3em 1em; background: #121713e8; color: #ffd186; font: .72rem/1.35 var(--mono); pointer-events: none; }
 .collision-legend span:first-child { color: #8edfff; }
 .collision-legend span:nth-child(2) { color: #ff9a94; }
+.collision-legend span:last-child { color: #d7e694; }
 .combat-metrics { position: absolute; z-index: 3; inset-block: clamp(62px, 8vw, calc(105px * var(--hud-scale))) auto; inset-inline: clamp(9px, 2.4vw, calc(33px * var(--hud-scale))); display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
 .combat-metrics section { min-width: 0; width: min(45%, 29em); padding: 5px 8px; border-inline-start: 2px solid var(--player); color: var(--paper); background: #101611ea; font: clamp(.55rem, 1.15vw, .8rem)/1.4 var(--mono); overflow-wrap: anywhere; }
 .combat-metrics section strong { color: var(--player); }

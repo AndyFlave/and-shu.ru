@@ -90,7 +90,7 @@ function grabbedShoulder(fighter) {
 
 function alignThrowGrip(source, target, weight) {
   const hand = posePoint(source, gripPoint(source));
-  const view = fighterFrame(target);
+  const view = combatFighterFrame(target);
   if (!hand || !view) return;
   const socket = grabbedShoulder(target);
   const torso = [socket[0] + .10, socket[1] + .27];
@@ -291,6 +291,8 @@ function recordCombatInput(fighter, input) {
 }
 
 function startStrike(fighter, move, { routes = [], combo, depth = 1, dealt = 0, ability, key = move.pose } = {}) {
+  const previous = fighter.strike;
+  const contactStepFrom = previous?.contactStep || previous?.contactStepFrom ? contactStepOffset(previous) * fighter.face : 0;
   move = edStartMove(fighter, kosyakStartAttack(fighter, move, depth));
   if (move.provocation) fighter.provocationUntil = combatTime + move.startup + move.active + .35;
   const raging = rageActive(fighter);
@@ -309,7 +311,7 @@ function startStrike(fighter, move, { routes = [], combo, depth = 1, dealt = 0, 
   const label = ability ? ability.name + (ragingArthur ? ' · ярость' : '') :
     (depth > 1 ? 'Звено · ' : '') + (combatAttackLabels[key] ?? key);
   const attempt = battleTelemetry.attempt(fighter, attackKey, label);
-  fighter.strike = { move, key, elapsed: 0, face: fighter.face, landed: false, connected: false, routes, combo, depth, dealt, ability, attempt, raging };
+  fighter.strike = { move, key, elapsed: 0, face: fighter.face, landed: false, connected: false, routes, combo, depth, dealt, ability, attempt, raging, contactStepFrom };
   fighter.guard = false;
   if (move.pose === 'katana-throw' || move.potKick) fighter.crouch = false;
   if (ability) fighter.cooldowns.set(ability, combatTime + move.cooldown);
@@ -796,28 +798,101 @@ function isContactMove(move) {
   return !move.projectile && !move.spawn;
 }
 
+function contactStepOffset(strike) {
+  const { startup, active, recovery } = strike.move;
+  const step = strike.contactStep ?? 0;
+  const from = strike.contactStepFrom ?? 0;
+  if (strike.elapsed < startup) return strike.face * (from + (step - from) * easeGrapple(strike.elapsed / startup));
+  if (strike.elapsed < startup + active) return strike.face * step;
+  return strike.face * step * (1 - easeGrapple((strike.elapsed - startup - active) / recovery));
+}
+
+function prepareStrikeContact(fighter, other, strike) {
+  if (strike.contactStep !== undefined) return;
+  strike.contactStep = 0;
+  if (!limbMove(strike.move) || !grounded(fighter)) return;
+  const active = { ...strike, elapsed: strike.move.startup + Math.min(1 / combatStepRate, strike.move.active / 2) };
+  const untilContact = Math.max(0, active.elapsed - strike.elapsed);
+  let source = fighter;
+  let rival = other;
+  // Linked attacks travel toward a recoiling target before the contact frame.
+  if (strike.comboTarget === other && strike.move.travel && grounded(other)) {
+    const drift = (other.knock ?? 0) * -Math.expm1(-knockDecay * untilContact) / knockDecay;
+    const targetX = clamp(other.x + drift, stageBounds.left, stageBounds.right);
+    const gap = standingBodyGap(fighter, other);
+    const remainingTravel = strike.move.travel * (1 - easeGrapple(strike.elapsed / strikeTravelTime(strike)));
+    const approach = Math.min(remainingTravel, Math.max(0, (targetX - fighter.x) * strike.face - gap));
+    const reaction = other.reaction && { ...other.reaction, age: other.reaction.age + untilContact };
+    source = { ...fighter, x: fighter.x + strike.face * approach };
+    rival = { ...other, x: targetX, reaction: reaction && reaction.age < reaction.length ? reaction : null };
+    active.comboTarget = rival;
+  }
+  if (!closeMeleePosition(source, rival, active)) return;
+  // The self-hit animation ends before the delayed strike becomes active.
+  if (source.drunk?.mishapUntil && source.drunk.mishapUntil <= combatTime + untilContact) {
+    source = { ...source, drunk: { ...source.drunk, mishapUntil: 0 } };
+  }
+  const attack = limbHitbox(source, active);
+  if (!attack) return;
+  const target = hurtbox(rival);
+  if (strike.move.level === 'high' && rival.crouch) return;
+  if (attack.bottom < target.top || attack.top > target.bottom) return;
+  const linked = strike.comboTarget === other;
+  const padding = linked ? 10 : 3;
+  if (limbContact(target, attack)) {
+    if (linked) {
+      for (let step = padding; step > 0; step -= 2) {
+        if (limbContact(target, attack, step * strike.face)) {
+          strike.contactStep = step;
+          break;
+        }
+      }
+    }
+    return;
+  }
+  const shortStrike = ['upper', 'crouch-punch', 'crouch-knee'].includes(strike.move.pose);
+  const maxStep = (linked ? 74 : shortStrike ? 66 : 45) * fighterScale;
+  const gap = strike.face > 0 ? target.left - attack.right : attack.left - target.right;
+  for (let step = Math.max(4, Math.ceil(gap / 4) * 4); step <= maxStep; step += 4) {
+    if (limbContact(target, attack, step * strike.face)) {
+      const paddedStep = Math.min(maxStep, step + padding);
+      strike.contactStep = limbContact(target, attack, paddedStep * strike.face) ? paddedStep : step;
+      return;
+    }
+  }
+}
+
 function meleeHitbox(fighter, strike) {
   const { move, face } = strike;
   if (move.potKick) return potKickHitbox(fighter, strike);
+  const limb = limbHitbox(fighter, strike);
+  if (limb !== undefined) return limb;
   const scale = move.cat ? 1 : fighterScale;
   const reach = contactReach(fighter.model, move) * scale * (move.uppercut ? .90 : 1);
   if (!Number.isFinite(reach)) return null;
   const near = fighter.x + face * 12 * scale;
   const far = fighter.x + face * (reach + (strike.closeReach ?? 0));
-  const airView = fighter.jumping ? fighterFrame(fighter) : null;
+  const airView = fighter.jumping ? combatFighterFrame({ ...fighter, strike }) : null;
   const y = (airView?.y ?? fighter.y) - move.height * scale;
   const band = move.band * scale * (move.uppercut ? .85 : 1);
   return { left: Math.min(near, far), right: Math.max(near, far), top: y - band, bottom: y + band };
 }
 
-function closeMeleeReach(fighter, other, strike) {
-  if (!grounded(fighter) || (!grounded(other) && strike.comboTarget !== other)) return 0;
+function closeMeleePosition(fighter, other, strike) {
+  if (!grounded(fighter) || (!grounded(other) && strike.comboTarget !== other)) return null;
   const gap = fighter.crouch
     ? Math.max(standingBodyGap(fighter, other), groundSilhouetteGap(fighter, other, true))
     : standingBodyGap(fighter, other);
   const distance = (other.x - fighter.x) * strike.face;
   const closeWindow = strike.comboTarget === other ? 38 : (strike.move.uppercut ? 12 : 17) * fighterScale;
-  if (distance <= 0 || distance > gap + closeWindow) return 0;
+  if (distance <= 0 || distance > gap + closeWindow) return null;
+  return { gap, distance };
+}
+
+function closeMeleeReach(fighter, other, strike) {
+  const position = closeMeleePosition(fighter, other, strike);
+  if (!position) return 0;
+  const { gap, distance } = position;
   const extra = gap - baseBodyGap(fighter, other);
   if (!extra) return 0;
   if (strike.move.uppercut) return (extra + 5) * clamp(1 - (distance - gap - 2) * .055, .35, 1);
@@ -841,17 +916,18 @@ function meleeMissReason(fighter, other, strike, attack, target) {
 }
 
 function meleeContact(fighter, other, strike, target = hurtbox(other)) {
-  const test = () => {
-    const attack = meleeHitbox(fighter, strike);
+  prepareStrikeContact(fighter, other, strike);
+  const test = attack => {
     if (!attack) return null;
     strike.contactResult = meleeMissReason(fighter, other, strike, attack, target);
-    return !strike.contactResult && (hurtboxContact(target, attack) ?? false);
+    return !strike.contactResult && ((attack.rows ? limbContact(target, attack) : hurtboxContact(target, attack)) ?? false);
   };
   strike.closeReach = 0;
-  const contact = test();
-  if (contact || contact === null || strike.move.potKick) return contact;
+  const attack = meleeHitbox(fighter, strike);
+  const contact = test(attack);
+  if (contact || contact === null || attack.rows || strike.move.potKick) return contact;
   strike.closeReach = closeMeleeReach(fighter, other, strike);
-  return strike.closeReach ? test() : contact;
+  return strike.closeReach ? test(meleeHitbox(fighter, strike)) : contact;
 }
 
 function startGrapple(hit) {
@@ -927,7 +1003,7 @@ function advanceGrapple(dt) {
   };
   const grip = easeGrapple(progress / .22) * (1 - easeGrapple((progress - .64) / .31));
   if (grip > 0) alignThrowGrip(source, target, grip);
-  const victimFrame = fighterFrame(target);
+  const victimFrame = combatFighterFrame(target);
   if (victimFrame) target.y -= Math.max(0, frameBottom(victimFrame) - floor - 3);
   grab.showHands = grip > .56;
   if (progress < 1) return;
@@ -968,7 +1044,7 @@ function advanceLowGrip(grab, dt) {
   const lift = easeGrapple(grab.elapsed / .105) * (1 - easeGrapple((grab.elapsed - .21) / .11));
   source.throwFrame = { pose, face, angle: -.135 * lift };
   target.throwFrame = { pose: 'low-grip-held', face: -face, angle: .032 * lift, held: true, offsetY: -style.lift * lift };
-  const planted = fighterFrame(source);
+  const planted = combatFighterFrame(source);
   if (planted) source.throwFrame.offsetY = floor + 3 - frameBottom(planted);
   const hand = posePoint(source, lowGripHands[pose]);
   const hip = posePoint(target, lowGripSocket);
@@ -1112,14 +1188,22 @@ function advanceSwampDive(grab, dt) {
   strike.landed = true;
 }
 
+function crossingBodies(first, second) {
+  return (first.jumping && !first.strike && grounded(second) && !second.downed) ||
+    (second.jumping && !second.strike && grounded(first) && !first.downed);
+}
+
+function pushboxGap(left, right) {
+  if (left.wetRitual || right.wetRitual) return 0;
+  if (crossingBodies(left, right)) return jumpSilhouetteGap(left, right);
+  if (left.y - 6 < bodyTop(right) + 22 || right.y - 6 < bodyTop(left) + 22) return 0;
+  return bodyGap(left, right);
+}
+
 function separateFighters() {
   const [first, second] = fighters;
-  if (first.wetRitual || second.wetRitual) return;
-  const [left, right] = first.lastX <= second.lastX ? [first, second] : [second, first];
-  const crossing = (first.jumping && !first.strike && grounded(second) && !second.downed) ||
-    (second.jumping && !second.strike && grounded(first) && !first.downed);
-  if (!crossing && (first.y - 6 < bodyTop(second) + 22 || second.y - 6 < bodyTop(first) + 22)) return;
-  const gap = crossing ? jumpSilhouetteGap(left, right) : bodyGap(left, right);
+  const [left, right] = (first.lastX ?? first.x) <= (second.lastX ?? second.x) ? [first, second] : [second, first];
+  const gap = pushboxGap(left, right);
   if (!gap) return;
   if (grounded(left) && grounded(right)) {
     const clearance = Math.max(0, right.x - left.x - gap);
@@ -1127,7 +1211,7 @@ function separateFighters() {
     if (right.walking && right.x < right.lastX) right.movementPose = Math.min(1, clearance / 52);
   }
   if (right.x - left.x >= gap) return;
-  const pushing = !crossing && grounded(left) && grounded(right) &&
+  const pushing = !crossingBodies(left, right) && grounded(left) && grounded(right) &&
     (left.walking && left.x > left.lastX || right.walking && right.x < right.lastX);
   const leftX = left.x;
   const rightX = right.x;

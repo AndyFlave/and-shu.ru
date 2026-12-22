@@ -160,7 +160,7 @@ function potKickPose(strike) {
 
 function potKickHitbox(fighter, strike) {
   const activeStrike = { ...strike, elapsed: strike.move.startup + Math.min(.01, strike.move.active / 2) };
-  const view = fighterFrame({ ...fighter, strike: activeStrike });
+  const view = combatFighterFrame({ ...fighter, strike: activeStrike });
   const points = potKickContactPoints[view?.pose];
   if (!points) return null;
   const contact = points.map(([u, v]) => framePoint(view, u, v));
@@ -190,6 +190,12 @@ const fighterSprites = new Map(fighterRoster.map(fighter => [
     return [pose, image];
   }))
 ]));
+const fighterCollisionSprites = new Map(fighterRoster.map(model => {
+  const sprites = fighterSprites.get(model.id);
+  const canonical = model.artVariant === undefined ? { ...sprites } : Object.fromEntries(Object.keys(sprites).map(pose => [pose,
+    createFighterResource(model.id, 'assets/' + (model.art ?? model.id) + '-' + pose + '.webp')]));
+  return [model.id, canonical];
+}));
 const potFriendSprites = new Map(fighterRoster.filter(model => model.id !== 'potekha').map(model=>{
   const image = createFighterArtImage(model, 'friend-back', model.id);
   return [model.id,image];
@@ -339,10 +345,9 @@ function renderLocomotionX(fighter, fraction) {
   return fighter.previousTickX + (fighter.x - fighter.previousTickX) * fraction;
 }
 
-function fighterFrame(fighter, staggerTime = null) {
+function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(fighter.model.id)) {
   if (fighter.wetRitual) return null;
   const { model, strike, reaction, throwFrame } = fighter;
-  const sprites = fighterSprites.get(model.id);
   if (!sprites?.idle.naturalWidth) return null;
   const moving = fighter.walking && fighter.hp > 0;
   const fallen = grounded(fighter) && (fighter.downed || !fighter.hp);
@@ -421,6 +426,7 @@ function fighterFrame(fighter, staggerTime = null) {
   let x = swordPose || walk || canAnimateLocomotion(fighter) ? fighter.x : Math.round(fighter.x);
   let y = swordPose ? fighter.y - step : Math.round(fighter.y - step);
   x += throwFrame?.offsetX ?? 0;
+  if (strike?.contactStep || strike?.contactStepFrom) x += contactStepOffset(strike);
   y += throwFrame?.offsetY ?? 0;
   let angle = 0;
   const prone = onFloor ? 1 : throwFrame?.prone ?? (fallen ? 1 : 0);
@@ -462,7 +468,11 @@ function fighterFrame(fighter, staggerTime = null) {
     x -= Math.sin(angle) * pivot * face;
     y += (Math.cos(angle) - 1) * pivot;
   }
-  else if (delivery && strike.move.pose === 'upper') angle = -.045;
+  else if (delivery && strike.move.pose === 'upper') {
+    const progress = clamp((strike.elapsed - strike.move.startup) / strike.move.active, 0, 1);
+    angle = .24 - .285 * easeGrapple(progress);
+  }
+  else if (delivery && pose === 'crouch-knee') angle = .12;
   else if (pose === 'low-grip-shaken') {
     angle = .085 * (easeGrapple(reaction.age / .13) - .8 * easeGrapple((reaction.age - .23) / .32));
   }
@@ -487,14 +497,21 @@ function fighterFrame(fighter, staggerTime = null) {
   }
   const view = { frame, pose, x, y, face, angle, width, height, drawX: -width * (walk?.pivot ?? spritePoses[pose]), drawY: 3 - height,
     katana: katana?.pose === pose ? katana : null };
+  if (delivery && grounded(fighter) && (strike.move.pose === 'upper' || pose === 'crouch-knee')) {
+    view.y += floor + 3 - frameBottom(view);
+  }
   if (prone) lowerProneFrame(view, prone);
   if (pose === 'low-grip-shaken') view.y += floor + 3 - frameBottom(view);
   if (fighter.jumping) keepJumpInFrame(view);
   return view;
 }
 
+function combatFighterFrame(fighter) {
+  return fighterFrame(fighter, null, fighterCollisionSprites.get(fighter.model.id));
+}
+
 function posePoint(fighter, [u, v]) {
-  const view = fighterFrame(fighter);
+  const view = combatFighterFrame(fighter);
   if (!view) return null;
   return framePoint(view, u, v);
 }
@@ -505,14 +522,14 @@ function framePoint(view, u, v) {
 }
 
 function proneSupport(fighter, u, pose) {
-  const view = fighterFrame(pose ? { ...fighter, throwFrame: { ...fighter.throwFrame, pose } } : fighter);
+  const view = combatFighterFrame(pose ? { ...fighter, throwFrame: { ...fighter.throwFrame, pose } } : fighter);
   if (!view) return null;
   const row = spriteSilhouette(view.frame)?.rows.find(({left,right}) => u >= left && u <= right);
   return framePoint(view, u, (row?.top ?? .50) + .05);
 }
 
 function proneHalfWidth(model) {
-  const sprites = fighterSprites.get(model.id);
+  const sprites = fighterCollisionSprites.get(model.id);
   if (!sprites?.idle.naturalWidth) return 88;
   const poses = ['prone-rest', 'prone-compress', 'prone-twist'];
   return Math.max(...poses.map(pose => {
@@ -593,7 +610,7 @@ function drawKatana(ctx, exposed = 1) {
 }
 
 function katanaReleasePoint(fighter) {
-  const view = fighterFrame(fighter);
+  const view = combatFighterFrame(fighter);
   if (view?.pose !== 'katana-release') return null;
   return framePoint(view, ...katanaGripPoints[view.pose]);
 }
@@ -1146,6 +1163,24 @@ function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.l
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1.4;
+  const [first, second] = fighters;
+  const [left, right] = (first.lastX ?? first.x) <= (second.lastX ?? second.x) ? fighters : [second, first];
+  const gap = pushboxGap(left, right);
+  if (gap > 0) {
+    ctx.strokeStyle = '#d7e694';
+    ctx.fillStyle = '#d7e694';
+    ctx.beginPath();
+    ctx.moveTo(left.x, floor + 12);
+    ctx.lineTo(left.x + gap, floor + 12);
+    for (const x of [left.x, left.x + gap]) {
+      ctx.moveTo(x, floor + 7);
+      ctx.lineTo(x, floor + 17);
+    }
+    ctx.stroke();
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('PUSH ' + Math.round(gap), left.x + gap / 2, floor + 28);
+  }
   for (const fighter of fighters) {
     if (!fighter.hp || fighter.downed || fighter.wetRitual) continue;
     const body = hurtbox(fighter);
@@ -1163,19 +1198,31 @@ function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.l
   for (const fighter of fighters) {
     const strike = fighter.strike;
     if (!strike || !isContactMove(strike.move)) continue;
-    const attack = meleeHitbox(fighter, strike);
-    if (!attack) continue;
     const phase = strikePhase(strike);
     const active = phase === 'active' && !strike.landed;
-    const width = attack.right - attack.left;
-    const height = attack.bottom - attack.top;
+    const preview = phase === 'active' ? strike : { ...strike, elapsed: strike.move.startup + .001 };
+    const attack = meleeHitbox(fighter, preview);
+    if (!attack) continue;
     ctx.strokeStyle = active ? '#ff6764' : '#ffd186';
     ctx.setLineDash(active ? [] : [5, 3]);
-    if (active) {
-      ctx.fillStyle = '#ff534940';
-      ctx.fillRect(attack.left, attack.top, width, height);
+    ctx.fillStyle = '#ff534940';
+    if (attack.rows) {
+      ctx.save();
+      transformFighterFrame(ctx, attack);
+      ctx.beginPath();
+      for (const row of attack.rows) {
+        const { left, right, top, bottom } = spriteRect(attack, row);
+        ctx.rect(left, top, right - left, bottom - top);
+      }
+      if (active) ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      const width = attack.right - attack.left;
+      const height = attack.bottom - attack.top;
+      if (active) ctx.fillRect(attack.left, attack.top, width, height);
+      ctx.strokeRect(attack.left, attack.top, width, height);
     }
-    ctx.strokeRect(attack.left, attack.top, width, height);
     const phaseLabel = { startup: 'Замах', active: 'Активная фаза', recovery: 'Восстановление' }[phase];
     const label = (fighter.index + 1) + 'P · ' + phaseLabel + (strike.contactResult ? ' · ' + strike.contactResult : '');
     ctx.font = 'bold 12px monospace';
@@ -1234,7 +1281,8 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     if (fighter.wetRitual) continue;
     const height = floor - fighter.y - (fighter.throwFrame?.held ? fighter.throwFrame.offsetY ?? 0 : 0);
     const distance = clamp(height / 140, 0, 1);
-    const shadowX = drawPositions[fighter.index];
+    const strike = fighter.strike;
+    const shadowX = drawPositions[fighter.index] + (strike?.contactStep || strike?.contactStepFrom ? contactStepOffset(strike) : 0);
     ellipse(ctx, '#10171091', shadowX, floor + 1, (52 - distance * 19) * fighterScale, 9 - distance * 3);
     ellipse(ctx, '#0f100f5c', shadowX, floor + 2, (35 - distance * 14) * fighterScale, 6);
   }

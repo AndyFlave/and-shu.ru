@@ -955,6 +955,142 @@ test('a rotated silhouette rejects a contact in the empty corner of its enclosin
   assert.deepEqual(JSON.parse(results), {pose:'assets/nikitos-tuck.webp', angle:true, middle:true, hitsInCorners:0})
 })
 
+test('a jab contacts the canonical fist in either direction and ignores cosmetic sprite changes', () => {
+  const context = loadCombat()
+  const results = JSON.parse(runInContext(`
+    const model = fighterRoster[0];
+    const sprites = fighterCollisionSprites.get(model.id);
+    const pose = {left:.35,right:.65,top:.1,bottom:.85};
+    const fist = {left:.65,right:.90,top:.20,bottom:.30};
+    spriteSilhouettes.set(sprites.idle, {rows:[pose],bounds:pose});
+    spriteSilhouettes.set(sprites.jab, {rows:[fist],bounds:fist});
+    const move = model.moves.highPunch;
+    const checks = [1,-1].map(face => {
+      const source = {model,x:500,y:floor,vy:0,hp:125,face};
+      const target = {...source,face:-face};
+      const strike = {move,face,elapsed:move.startup+.01,contactStep:0};
+      const area = limbHitbox(source,strike);
+      const targetView = hurtbox(target);
+      const touch = face > 0 ? area.right-targetView.left : targetView.right-area.left;
+      target.x += face*(touch-.5);
+      const hit = !!meleeContact(source,target,strike);
+      target.x += face;
+      const miss = !meleeContact(source,target,strike);
+      return {hit,miss};
+    });
+    const fighter = {model,x:500,y:floor,vy:0,hp:125,face:1};
+    const strike = {move,face:1,elapsed:move.startup+.01,contactStep:0};
+    const before = [hurtbox(fighter), limbHitbox(fighter,strike), groundProfile(fighter)];
+    const cosmetic = {naturalWidth:160,naturalHeight:70};
+    Object.assign(fighterSprites.get(model.id),{idle:cosmetic,jab:cosmetic});
+    const after = [hurtbox(fighter), limbHitbox(fighter,strike), groundProfile(fighter)];
+    JSON.stringify({checks, cosmeticUsed:fighterFrame(fighter).frame===cosmetic,
+      same:before.every((value,index)=>JSON.stringify(value)===JSON.stringify(after[index]))});
+  `, context))
+  assert.deepEqual(results, {checks:[{hit:true,miss:true},{hit:true,miss:true}],cosmeticUsed:true,same:true})
+})
+
+test('the visible contact step grows during startup and returns to the combat pivot in recovery', () => {
+  const context = loadCombat()
+  const results = JSON.parse(runInContext(`
+    const model = fighterRoster[0];
+    const move = model.moves.lowPunch;
+    const fighter = {model,x:500,y:floor,vy:0,hp:125,face:1};
+    JSON.stringify([1,-1].map(face => {
+      fighter.face=face;
+      return [0,move.startup/2,move.startup,move.startup+move.active+move.recovery/2,move.startup+move.active+move.recovery].map(elapsed=>{
+        fighter.strike={move,face,elapsed,contactStep:36};
+        return Math.round((fighterFrame(fighter).x-fighter.x)*face);
+      });
+    }));
+  `, context))
+  assert.deepEqual(results, [[0,18,36,18,0],[0,18,36,18,0]])
+})
+
+test('a rotated striking limb contacts solid rows and misses the empty corners of its bounds', () => {
+  const context = loadCombat()
+  const checks = JSON.parse(runInContext(`
+    const row={left:0,right:1,top:0,bottom:1};
+    JSON.stringify([1,-1].map(face=>{
+      const attack={x:100,y:100,face,drawX:-30,drawY:-3,width:60,height:6,
+        cos:Math.cos(.6),sin:Math.sin(.6),rows:[row]};
+      const bounds=silhouetteRowBounds(attack,row);
+      Object.assign(attack,bounds);
+      const probe=(x,y)=>{
+        const target={x,y,face:-face,drawX:-.3,drawY:-.3,width:.6,height:.6,
+          cos:Math.cos(.2),sin:Math.sin(.2),rows:[row]};
+        return !!limbContact({...target,...silhouetteRowBounds(target,row)},attack);
+      };
+      return {middle:probe(100,100),corner:probe(bounds.left+.5,face>0?bounds.bottom-.5:bounds.top+.5)};
+    }));
+  `, context))
+  assert.deepEqual(checks,[{middle:true,corner:false},{middle:true,corner:false}])
+})
+
+test('a contact pose missing from the canonical art cannot fall back to invisible reach', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const model = fighterRoster[0];
+    const sprites = fighterCollisionSprites.get(model.id);
+    const row = {left:.35,right:.65,top:.1,bottom:.85};
+    spriteSilhouettes.set(sprites.idle,{rows:[row],bounds:row});
+    sprites.jab.naturalWidth=0;
+    const move=model.moves.highPunch;
+    const source={model,x:500,y:floor,vy:0,hp:125,face:1};
+    const strike={move,face:1,elapsed:move.startup+.01,contactStep:0};
+    meleeHitbox(source,strike)===null;
+  `, context)
+  assert.equal(result,true)
+})
+
+test('contact preparation accounts for linked travel and a self-hit that ends before delivery', () => {
+  const context = loadCombat()
+  const result = JSON.parse(runInContext(`
+    let combatTime=1;
+    const stageBounds={left:0,right:1100};
+    const model=fighterRoster.find(m=>m.id==='kosyak');
+    const sprites=fighterCollisionSprites.get(model.id);
+    const stance={left:.32,right:.68,top:.1,bottom:1};
+    const fist={left:.49,right:.65,top:.23,bottom:.31};
+    for(const frame of [sprites.idle,sprites.guard,sprites['hit-back']]) {
+      spriteSilhouettes.set(frame,{rows:[stance],bounds:stance});
+    }
+    spriteSilhouettes.set(sprites.jab,{rows:[fist],bounds:fist});
+    const fighter={model,x:400,y:floor,vy:0,hp:125,face:1};
+    const target={...fighter,face:-1,x:620,knock:25};
+    const link={move:{...model.moves.highPunch,travel:230},face:1,elapsed:0,comboTarget:target};
+    prepareStrikeContact(fighter,target,link);
+    target.x=fighter.x+standingBodyGap(fighter,target);
+    const base={move:{...model.moves.highPunch,startup:.21},face:1,elapsed:0};
+    prepareStrikeContact(fighter,target,base);
+    fighter.drunk={mishapUntil:combatTime+.105};
+    const delayed={move:base.move,face:1,elapsed:0};
+    prepareStrikeContact(fighter,target,delayed);
+    JSON.stringify({linked:link.contactStep>0,regular:base.contactStep,delayed:delayed.contactStep});
+  `, context))
+  assert.equal(result.linked,true)
+  assert.ok(result.regular>0)
+  assert.equal(result.delayed,result.regular)
+})
+
+test('grounded uppercuts and knee strikes keep their supporting foot on the floor in either direction', () => {
+  const context = loadCombat()
+  const result = JSON.parse(runInContext(`
+    const model=fighterRoster[0];
+    const foot={left:.68,right:.97,top:.9,bottom:1};
+    const sprites=fighterCollisionSprites.get(model.id);
+    for(const frame of [sprites.upper,sprites['crouch-knee']]) {
+      spriteSilhouettes.set(frame,{rows:[foot],bounds:foot});
+    }
+    JSON.stringify([1,-1].flatMap(face=>[model.moves.upper,model.moves.knee].map(move=>{
+      const fighter={model,x:400,y:floor,vy:0,hp:125,face,crouch:true,
+        strike:{move,face,elapsed:move.startup+.01,contactStep:20}};
+      return Math.round(frameBottom(combatFighterFrame(fighter))-floor);
+    })));
+  `, context))
+  assert.deepEqual(result,[3,3,3,3])
+})
+
 test('motion preferences do not change the combat pose or its rotated silhouette', () => {
   const context = loadCombat()
   const result = runInContext(`

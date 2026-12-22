@@ -70,6 +70,10 @@ function botTargetForecast(fighter,followWalk,strike=fighter.strike) {
 }
 
 function botContactTime(source,strike,targetAt) {
+  if (strike.contactStep === undefined) {
+    strike = {...strike};
+    prepareStrikeContact(source,targetAt(0).body,strike);
+  }
   const {move,elapsed}=strike;
   const first=Math.max(botPhysicsStep,Math.ceil((move.startup-elapsed-1e-8)/botPhysicsStep)*botPhysicsStep);
   const last=move.startup+move.active-elapsed;

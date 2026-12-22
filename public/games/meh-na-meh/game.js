@@ -750,7 +750,7 @@ function leaveRoster() {
 
 async function prepareMatchArt(selection, arena) {
   const ids = [...new Set(selection.map(slot => fighterRoster[slot].id))];
-  const poses = ids.flatMap(id => Object.values(fighterSprites.get(id)));
+  const poses = new Set(ids.flatMap(id => [...Object.values(fighterSprites.get(id)), ...Object.values(fighterCollisionSprites.get(id))]));
   const fightersArt = ids.flatMap(id => [...fighterArtImages.get(id).values()]);
   const background = createGameImage('assets/' + (arena.background ?? arena.id + '.webp'));
   const images = new Set([...fightersArt, background]);
@@ -1436,6 +1436,9 @@ function tickCombat(dt, inputs) {
   }
   separateFighters();
   constrainFighterDistance(positions);
+  for (const [index, fighter] of fighters.entries()) {
+    if (fighter.strike) prepareStrikeContact(fighter, fighters[1 - index], fighter.strike);
+  }
   for (const fighter of fighters) advanceStrike(fighter, dt);
   constrainFighterDistance(positions);
   for (const fighter of fighters) {
