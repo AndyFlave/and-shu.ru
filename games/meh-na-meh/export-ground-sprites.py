@@ -1,4 +1,4 @@
-"""Export the ground-motion source sheets with fixed scale and calibrated root pivots."""
+"""Export motion source sheets with fixed scale and calibrated root pivots."""
 
 from pathlib import Path
 
@@ -21,13 +21,24 @@ def head_center(mask):
     return left + (x0 + x1 - 1) / 2
 
 
-def read_sheet(name, rows, columns):
+def sole_center(mask, support_only=False):
+    _, top, _, bottom = mask.getbbox()
+    feet = mask.crop((0, bottom - max(1, round((bottom - top) * .07)), mask.width, bottom))
+    left, _, right, _ = feet.getbbox()
+    if support_only:
+        # The supporting boot is the leftmost boot in the right-facing kick cels.
+        projection, _ = feet.getprojection()
+        right = next((x for x in range(left, right) if not projection[x]), right)
+    return (left + right - 1) / 2
+
+
+def read_sheet(name, rows, columns, row_edges=None):
     with Image.open(ART / f'{name}.png') as source:
         sheet = source.convert('RGBA')
     frames = []
     for row in range(rows):
-        top = round(row * sheet.height / rows)
-        bottom = round((row + 1) * sheet.height / rows)
+        top = row_edges[row] if row_edges else round(row * sheet.height / rows)
+        bottom = row_edges[row + 1] if row_edges else round((row + 1) * sheet.height / rows)
         strip = sheet.crop((0, top, sheet.width, bottom))
         projection, _ = opaque_mask(strip).getprojection()
         runs = []
@@ -53,7 +64,7 @@ def fit_scale(frames, height):
     return (height - 2 * PADDING) / max(bottom - top for _, top, _, bottom in bounds)
 
 
-def export_frame(fighter, pose, source, scale, height, head_offset, lift=0):
+def export_frame(fighter, pose, source, scale, height, anchor_offset, lift=0, anchor=head_center):
     resized = source.resize((round(source.width * scale), round(source.height * scale)), Image.Resampling.LANCZOS)
     mask = opaque_mask(resized)
     x0, y0, x1, y1 = mask.getbbox()
@@ -61,7 +72,7 @@ def export_frame(fighter, pose, source, scale, height, head_offset, lift=0):
         raise ValueError(f'{fighter}-{pose}: figure is too tall for the calibrated canvas')
     canvas = Image.new('RGBA', (x1 - x0 + 2 * PADDING, height))
     canvas.paste(resized, (PADDING - x0, height - PADDING - lift - y1))
-    pivot = (head_center(opaque_mask(canvas)) - head_offset) / canvas.width
+    pivot = (anchor(opaque_mask(canvas)) - anchor_offset) / canvas.width
     if not 0 <= pivot <= 1:
         raise ValueError(f'{fighter}-{pose}: root outside the frame')
     canvas.save(ASSETS / f'{fighter}-{pose}.webp', quality=89, method=4)
@@ -109,7 +120,80 @@ def export_stance(fighter, height, idle_offset, crouch_offset):
     print(fighter, 'crouch', pivots, 'turn', turn)
 
 
+def export_jump(fighter, height, head_offset, row_edges):
+    poses = ('anticipate', 'push', 'rise', 'apex', 'fall', 'land', 'windup', 'punch', 'kick')
+    frames = read_sheet(f'{fighter}-jump-sheet', 3, 3, row_edges)
+    scale = fit_scale(frames, height)
+    for pose, frame in zip(poses, frames):
+        # A tiny amount of residual alpha in the generated sheets is invisible but wastes texture space.
+        frame.putalpha(frame.getchannel('A').point(lambda alpha: alpha if alpha > 4 else 0))
+        _, top, _, bottom = opaque_mask(frame).getbbox()
+        figure_height = round((bottom - top) * scale) + 2 * PADDING + 2
+        airborne = pose in ('rise', 'apex', 'fall', 'windup', 'punch', 'kick')
+        # Tucking the knees raises the feet while the torso stays near the flight root.
+        lift = max(0, round((height - figure_height) * .50)) if airborne else 0
+        pivot = export_frame(fighter, f'jump-{pose}', frame, scale, figure_height + lift, head_offset, lift)
+        print(fighter, pose, pivot, figure_height + lift, lift)
+
+
+def export_ground_combat(fighter, attack_edges, block_edges):
+    attacks = read_sheet(f'{fighter}-ground-attacks-sheet', 2, 4, attack_edges)
+    blocks = read_sheet(f'{fighter}-blocks-sheet', 2, 2, block_edges)
+
+    def reference(pose):
+        with Image.open(ASSETS / f'{fighter}-{pose}.webp') as image:
+            return opaque_mask(image.convert('RGBA'))
+
+    def content_height(mask):
+        _, top, _, bottom = mask.getbbox()
+        return bottom - top
+
+    idle, jab, kick = (reference(pose) for pose in ('idle', 'jab', 'kick'))
+    high, low, crouch = (reference(pose) for pose in ('guard-high', 'guard-low', 'guard'))
+    attack_scale = (content_height(idle) + content_height(kick)) / sum(
+        content_height(opaque_mask(attacks[index])) for index in (0, 5))
+    block_scale = (content_height(high) + content_height(low)) / sum(
+        content_height(opaque_mask(blocks[index])) for index in (0, 2))
+
+    def support(mask):
+        return sole_center(mask, support_only=True)
+
+    idle_offset = sole_center(idle) - idle.width * .50
+    jab_offset = sole_center(jab) - jab.width * .42
+    idle_support = support(idle) - idle.width * .50
+    kick_support = support(kick) - kick.width * .27
+    print(fighter, 'kickSupportShift', round((kick_support - idle_support) / idle.width, 5))
+    high_offset = sole_center(high) - high.width * .50
+    low_offset = sole_center(low) - low.width * .50
+    crouch_offset = sole_center(crouch) - crouch.width * .49
+    halfway_support = (idle_support + kick_support) / 2
+
+    samples = [
+        ('jab-windup', attacks[0], attack_scale, idle_offset, sole_center),
+        ('jab-extend', attacks[1], attack_scale, jab_offset * .65, sole_center),
+        ('jab-retract', attacks[2], attack_scale, jab_offset * .65, sole_center),
+        ('jab-settle', attacks[3], attack_scale, idle_offset, sole_center),
+        ('kick-shift', attacks[4], attack_scale, halfway_support, support),
+        ('kick-chamber', attacks[5], attack_scale, kick_support, support),
+        ('kick-retract', attacks[6], attack_scale, kick_support, support),
+        ('kick-settle', attacks[7], attack_scale, halfway_support, support),
+        ('guard-high-enter', blocks[0], block_scale, high_offset, sole_center),
+        ('guard-high-impact', blocks[1], block_scale, high_offset, sole_center),
+        ('guard-low-enter', blocks[2], block_scale, (crouch_offset + low_offset) / 2, sole_center),
+        ('guard-low-impact', blocks[3], block_scale, low_offset, sole_center),
+    ]
+    for pose, frame, scale, offset, anchor in samples:
+        frame.putalpha(frame.getchannel('A').point(lambda alpha: alpha if alpha > 4 else 0))
+        height = round(content_height(opaque_mask(frame)) * scale) + 2 * PADDING + 2
+        pivot = export_frame(fighter, pose, frame, scale, height, offset, anchor=anchor)
+        print(fighter, pose, pivot, height)
+
+
 if __name__ == '__main__':
     export_shushun()
     export_stance('shushun', 483, 25.5, 35.26)
     export_stance('nikitos', 475, 15, 48.61)
+    export_jump('nikitos', 475, 15, [0, 415, 830, 1263])
+    export_jump('shushun', 483, 25.5, [0, 434, 872, 1312])
+    export_ground_combat('nikitos', [0, 512, 1024], [0, 702, 1246])
+    export_ground_combat('shushun', [0, 494, 1024], [0, 668, 1218])

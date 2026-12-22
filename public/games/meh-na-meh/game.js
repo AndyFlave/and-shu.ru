@@ -245,7 +245,8 @@ function resizePresentation({ width, height }) {
     canvas.width = renderWidth;
     canvas.height = renderHeight;
   }
-  context.setTransform(canvas.width / renderViewport.width, 0, 0, canvas.height / renderViewport.height, 0, 0);
+  const scaleY = canvas.height / arenaCanvasHeight;
+  context.setTransform(canvas.width / renderViewport.width, 0, 0, scaleY, 0, arenaJumpHeadroom * scaleY);
   updateArenaCamera(Infinity);
 }
 
@@ -265,7 +266,7 @@ function resetArena() {
       takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
       knock: 0, stun: 0, flash: 0, stride: 0,
       walkDirection: 0, walkClip: null, walkDistance: null, walkTransition: null, walkFacing: index ? -1 : 1,
-      stanceFacing: index ? -1 : 1, stanceCrouch: 0, stanceTurn: 0,
+      stanceFacing: index ? -1 : 1, stanceCrouch: 0, stanceTurn: 0, guardMotion: null,
       crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
       stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
       rageMove: model.abilities.find(ability => ability.move.spawn === 'rage')?.move,
@@ -1365,7 +1366,10 @@ function inputFor(fighter, pad) {
 function resetFightClock() {
   combatClock.reset();
   pendingFightInputs = null;
-  for (const fighter of fighters ?? []) fighter.previousTickX = fighter.x;
+  for (const fighter of fighters ?? []) {
+    fighter.previousTickX = fighter.x;
+    fighter.previousTickY = fighter.y;
+  }
 }
 
 function tick(dt, pads) {
@@ -1378,7 +1382,10 @@ function tick(dt, pads) {
   const heldInputs = inputs.map(heldFightInput);
   let advanced = false;
   combatClock.advance(dt, step => {
-    for (const fighter of fighters) fighter.previousTickX = fighter.x;
+    for (const fighter of fighters) {
+      fighter.previousTickX = fighter.x;
+      fighter.previousTickY = fighter.y;
+    }
     tickCombat(step, inputs);
     inputs = heldInputs;
     pendingFightInputs = null;
@@ -1784,6 +1791,7 @@ document.addEventListener('fullscreenchange', () => {
   view.fullscreen.textContent = fullscreen ? 'Выйти из полноэкранного режима' : 'Во весь экран';
 });
 view.stage.style.setProperty('--floor-position', (100 * floor / arenaViewport.height) + '%');
+view.stage.style.setProperty('--playfield-anchor', (100 * (floor + arenaJumpHeadroom) / arenaCanvasHeight) + '%');
 populateGuide();
 renderArena(arenas[arenaSlot]);
 resetArena();

@@ -199,6 +199,13 @@ export interface StanceTransitions {
   readonly turn: { readonly pose: 'stance-turn'; readonly pivot: number }
 }
 
+export type JumpPose = 'jump-anticipate' | 'jump-push' | 'jump-rise' | 'jump-apex' | 'jump-fall'
+  | 'jump-land' | 'jump-windup' | 'jump-punch' | 'jump-kick'
+
+export type GroundCombatPose = 'jab-windup' | 'jab-extend' | 'jab-retract' | 'jab-settle'
+  | 'kick-shift' | 'kick-chamber' | 'kick-retract' | 'kick-settle'
+  | 'guard-high-enter' | 'guard-high-impact' | 'guard-low-enter' | 'guard-low-impact'
+
 export interface FighterDefinition {
   readonly id: string
   readonly name: string
@@ -226,6 +233,10 @@ export interface FighterDefinition {
   readonly walkBackward?: LocomotionClip
   readonly runForward?: LocomotionClip
   readonly stanceTransitions?: StanceTransitions
+  readonly jumpPivots?: Readonly<Record<JumpPose, number>>
+  readonly groundCombatPivots?: Readonly<Record<GroundCombatPose, number>>
+  /** Travel of the planted boot during the high kick, relative to idle sprite width. */
+  readonly kickSupportShift?: number
   readonly specialPoses?: readonly SignaturePose[]
   readonly grabbedPose?: SignaturePose
   readonly poseRotation?: Readonly<Partial<Record<MovePose, number>>>

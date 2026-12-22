@@ -56,7 +56,8 @@ function groundProfile(fighter, upright = false) {
   const sprites = fighterCollisionSprites.get(model.id);
   if (!sprites?.idle.naturalWidth) return null;
   let pose = !upright && fighter.crouch ? 'guard' : 'idle';
-  if (!upright && fighter.guard) {
+  // The animated block changes the hurtbox while retaining the standing or crouching pushbox.
+  if (!upright && fighter.guard && !model.groundCombatPivots) {
     const guard = fighter.crouch ? 'guard-low' : 'guard-high';
     const fallback = fighter.crouch ? 'block-crouch' : 'block-stand';
     if (sprites[guard]?.naturalWidth) pose = guard;
@@ -122,7 +123,7 @@ function silhouetteRowBounds(body, row) {
 }
 
 function keepJumpInFrame(view) {
-  const headroom = 8;
+  const headroom = 12 - arenaJumpHeadroom;
   const body = { ...view, cos: Math.cos(view.angle), sin: Math.sin(view.angle) };
   const full = { left: 0, right: 1, top: 0, bottom: 1 };
   if (silhouetteRowBounds(body, full).top >= headroom) return;
@@ -224,7 +225,8 @@ function hurtboxInBand(fighter, left, right, top, bottom) {
 const limbBands = {
   jab: [.10, .40], 'body-punch': [.25, .60], hook: [.22, .62], upper: [0, .42],
   kick: [.10, .57], 'low-kick': [.55, 1], sweep: [.57, 1],
-  'crouch-punch': [.22, .59], 'crouch-knee': [.34, .74], 'crouch-kick': [.55, 1]
+  'crouch-punch': [.22, .59], 'crouch-knee': [.34, .74], 'crouch-kick': [.55, 1],
+  'jump-punch': [.12, .43], 'jump-kick': [.32, .66]
 };
 
 function limbProfile(view) {

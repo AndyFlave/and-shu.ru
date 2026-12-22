@@ -76,13 +76,16 @@ test('input edges survive a render frame without a simulation step and are consu
   assert.equal(held.direction, 0)
 })
 
-test('presentation fits proportionally and caps the backing bitmap at 2200 by 1020', () => {
+test('presentation fits proportionally, including the jump headroom, and caps the backing bitmap at 2200 by 1160', () => {
   for (const [width, height, dpr] of [[1280,720,1], [800,900,1], [1920,1080,1], [2560,1080,1], [3840,2160,1], [1920,1080,2]]) {
     const fit = fitArenaPresentation(width, height, dpr)
     assert.ok(fit.displayWidth <= width + 1e-8 && fit.displayHeight <= height + 1e-8)
-    assert.ok(Math.abs(fit.displayWidth / fit.displayHeight - fit.viewWidth / 510) < 1e-10)
-    assert.ok(Math.abs(fit.renderWidth - fit.renderHeight * fit.viewWidth / 510) < 2)
-    assert.ok(fit.renderWidth <= 2200 && fit.renderHeight <= 1020)
+    assert.ok(Math.abs(fit.displayWidth / fit.displayHeight - fit.viewWidth / 580) < 1e-10)
+    assert.ok(Math.abs(fit.renderWidth - fit.renderHeight * fit.viewWidth / 580) < 2)
+    assert.ok(fit.renderWidth <= 2200 && fit.renderHeight <= 1160)
+    const floorPosition = height * 422 / 510
+    assert.ok(floorPosition - fit.displayHeight * (422 + 70) / 580 >= 0)
+    assert.ok(floorPosition + fit.displayHeight * 88 / 580 <= height + 1e-8)
   }
   const fullHd = fitArenaPresentation(1920, 1080, 1)
   assert.ok(fullHd.renderWidth >= 1920)
@@ -118,7 +121,7 @@ test('the fixed framing preserves space for both fighters and the panoramic scal
   const aspect = 2072 / 564
   for (const [width, height] of [[1037,839], [800,900], [1600,1000], [1920,1080], [3840,1080]]) {
     const fit = fitArenaPresentation(width, height, 1)
-    assert.ok(fit.displayHeight <= height * 510 / 600 + 1e-8)
+    assert.ok(fit.displayHeight <= height * 580 / 600 + 1e-8)
     assert.ok(fit.displayWidth <= width + 1e-8)
     const center = fitArenaPanorama(width, height, 1875, aspect, .5)
     const left = fitArenaPanorama(width, height, 1875, aspect, 550 / 1875)
@@ -127,7 +130,7 @@ test('the fixed framing preserves space for both fighters and the panoramic scal
     assert.equal(right.width, center.width)
     assert.ok(left.position <= center.position && right.position >= center.position)
   }
-  assert.equal(fitArenaPresentation(3840,1080,1).displayHeight, 918)
+  assert.equal(fitArenaPresentation(3840,1080,1).displayHeight, 1044)
 })
 
 test('the arena floor and fighter positions scroll at the same pixel rate throughout the camera range', () => {

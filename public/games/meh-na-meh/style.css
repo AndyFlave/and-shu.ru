@@ -23,7 +23,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--ice); outline-o
   background-size: 100% 100%, var(--arena-background-size), 100% 100%;
 }
 .stage::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 1; background: linear-gradient(180deg, #101914c9, transparent 26%, transparent 85%, #101914ac), repeating-linear-gradient(0deg, #10121216 0 1px, transparent 1px 5px); box-shadow: inset 0 0 100px #04080566; }
-#arena { display: block; position: absolute; left: 50%; top: var(--floor-position); width: var(--playfield-width, 100%); height: var(--playfield-height, 100%); transform: translate(-50%, calc(-1 * var(--floor-position))); object-fit: contain; }
+#arena { display: block; position: absolute; left: 50%; top: var(--floor-position); width: var(--playfield-width, 100%); height: var(--playfield-height, 100%); transform: translate(-50%, calc(-1 * var(--playfield-anchor, var(--floor-position)))); object-fit: contain; }
 .hud { z-index: 2; position: absolute; inset-block: clamp(8px, 1.8vw, calc(23px * var(--hud-scale))) auto; inset-inline: clamp(9px, 2.4vw, calc(33px * var(--hud-scale))); display: grid; grid-template-columns: 1fr clamp(52px, 10vw, calc(110px * var(--hud-scale))) 1fr; align-items: start; column-gap: clamp(7px, 1.6vw, calc(20px * var(--hud-scale))); }
 .first { --player: var(--amber); }
 .second { --player: var(--ice); }

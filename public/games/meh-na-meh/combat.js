@@ -261,8 +261,14 @@ function recordCombatInput(fighter, input) {
     const spin = key === 'highKick' && !command.down && stepBack &&
       fighter.model.abilities.some(candidate => candidate.move.potKick === 'ground');
     const commandKey = spin ? 'backHighKick' : key;
+    const normal = attackMove(fighter, key);
+    if (normal && fighter.model.jumpPivots && fighter.jumping && fighter.airSpent) {
+      battleTelemetry.input(fighter, 'presses', 1);
+      battleTelemetry.input(fighter, 'discarded', 1);
+      continue;
+    }
     fighter.commands.push({ key: commandKey, time: combatTime });
-    if (!attackMove(fighter, key)) continue;
+    if (!normal) continue;
     battleTelemetry.input(fighter, 'presses', 1);
     if (spin && comboBufferMatches(fighter, { ...command, key: commandKey })) {
       fighter.commands = [];
@@ -284,7 +290,7 @@ function recordCombatInput(fighter, input) {
       bufferAttack(fighter, { ...command, key: trip ? 'trip' : key });
     }
   }
-  if (input.jump && !wetAnklesHeld(fighter)) {
+  if (input.jump && !fighter.jumping && !fighter.takeoff && !wetAnklesHeld(fighter)) {
     fighter.jumpUntil = combatTime + .17;
     fighter.jumpDirection = input.jumpDirection ?? input.direction;
   }
@@ -411,8 +417,13 @@ function startBufferedStrike(fighter, other) {
     (fighter.vy < 0 || floor - fighter.y > 30)) {
     const kick = attack.key.endsWith('Kick');
     const key = fighter.roll ? (kick ? 'flipKick' : 'flipPunch') : (kick ? 'airKick' : 'airPunch');
+    const move = moves[key];
+    if (fighter.model.jumpPivots && airTimeRemaining(fighter) <= move.startup * (fighter.exhausted ? 1.24 : 1)) return;
     fighter.airSpent = true;
-    startStrike(fighter, moves[key], { key });
+    const turn = fighter.model.jumpPivots ? jumpTurnAngle(fighter) * fighter.face : 0;
+    if (fighter.model.jumpPivots) fighter.face = other.x >= fighter.x ? 1 : -1;
+    startStrike(fighter, move, { key });
+    if (fighter.model.jumpPivots) fighter.strike.airTurnFrom = Math.atan2(Math.sin(turn * fighter.face), Math.cos(turn * fighter.face));
   }
 }
 
@@ -496,8 +507,18 @@ function tryCombo(fighter) {
   fighter.strike.comboTarget = target;
 }
 
+function jumpTakeoffTime(model) {
+  return model.jumpPivots ? .067 : .037;
+}
+
+function jumpLandingTime(fighter) {
+  if (fighter.strike?.move.potKick === 'air') return .16;
+  if (fighter.model.jumpPivots) return fighter.airSpent ? .15 : .115;
+  return fighter.airSpent ? .093 : .058;
+}
+
 function startJump(fighter, direction) {
-  fighter.takeoff = .037;
+  fighter.takeoff = jumpTakeoffTime(fighter.model);
   fighter.jumpDirection = direction;
   fighter.jumpUntil = 0;
 }
@@ -509,12 +530,18 @@ function launchJump(fighter) {
   fighter.airTime = 0;
   fighter.roll = direction;
   fighter.airSpent = false;
+  fighter.jumpUntil = 0;
   fighter.jumping = true;
   playSound('jump');
 }
 
 function gravityFor(fighter) {
   return fighter.jumping ? jumpGravity : gravity;
+}
+
+function airTimeRemaining(fighter) {
+  const acceleration = gravityFor(fighter);
+  return (Math.sqrt(fighter.vy ** 2 + 2 * acceleration * Math.max(0, floor - fighter.y)) - fighter.vy) / acceleration;
 }
 
 function swampDiveMotion(fighter) {
@@ -540,14 +567,16 @@ function setProne(fighter, duration) {
 }
 
 function integrateAir(fighter, dt) {
-  if (grounded(fighter)) return;
-  fighter.airTime += dt;
-  fighter.crouch = false;
-  fighter.x += fighter.airX * dt;
+  if (grounded(fighter) || dt <= 0) return;
   const acceleration = gravityFor(fighter);
-  fighter.y += fighter.vy * dt + acceleration * dt * dt * .5;
-  fighter.vy += acceleration * dt;
-  if (fighter.y < floor) return;
+  const lands = fighter.y + fighter.vy * dt + acceleration * dt * dt * .5 >= floor;
+  const flight = lands ? Math.min(dt, airTimeRemaining(fighter)) : dt;
+  fighter.airTime += flight;
+  fighter.crouch = false;
+  fighter.x += fighter.airX * flight;
+  fighter.y += fighter.vy * flight + acceleration * flight * flight * .5;
+  fighter.vy += acceleration * flight;
+  if (!lands) return;
   fighter.y = floor;
   fighter.vy = 0;
   fighter.airRelaunches = 0;
@@ -562,13 +591,20 @@ function integrateAir(fighter, dt) {
   }
   if (!fighter.jumping) return;
   fighter.jumping = false;
-  fighter.landing = fighter.airSpent ? .093 : .058;
+  fighter.landing = Math.max(0, jumpLandingTime(fighter) - (dt - flight));
+  fighter.jumpLanding = fighter.landing > 0;
   if (fighter.strike?.move.potKick === 'air') {
-    fighter.landing = .16;
     fighter.potLandingUntil = combatTime + fighter.landing;
   }
-  fighter.knock += landingSpeed * .13;
-  if (fighter.airSpent) fighter.strike = null;
+  fighter.knock += landingSpeed * (fighter.model.jumpPivots ? .045 : .13);
+  if (fighter.airSpent) {
+    if (fighter.strike) battleTelemetry.finishSeries(fighter.strike, fighter.index);
+    fighter.strike = null;
+    if (fighter.model.jumpPivots && fighter.buffer?.length) {
+      battleTelemetry.input(fighter, 'discarded', fighter.buffer.length);
+      fighter.buffer.length = 0;
+    }
+  }
   effects.push({ x: fighter.x, y: floor - 2, life: .24, color: '#b8c5a6', dust: true, face: fighter.face });
   playSound('land');
 }
@@ -587,6 +623,7 @@ function trackWetAnchorEscape(aim, from, to) {
 }
 
 function moveFighter(fighter, other, input, dt) {
+  let airDt = dt;
   fighter.bodyPushed = false;
   if (fighter.wetRitual) return;
   fighter.attackHeld = input.attackHeld;
@@ -605,6 +642,7 @@ function moveFighter(fighter, other, input, dt) {
   fighter.guard = false;
   fighter.lastX = fighter.x;
   fighter.landing = Math.max(0, fighter.landing - dt);
+  if (!fighter.landing) fighter.jumpLanding = false;
   if (!fighter.stun) fighter.guardStun = false;
   fighter.running = false;
   const wetAnchored = wetAnklesHeld(fighter);
@@ -626,10 +664,11 @@ function moveFighter(fighter, other, input, dt) {
     if (!wetAnchored) trackWetAnchorEscape(wetAnchorAim, from, fighter.x);
   } else if (fighter.takeoff > 0) {
     fighter.jumpDirection ||= input.direction;
+    airDt = Math.max(0, dt - fighter.takeoff);
     fighter.takeoff = Math.max(0, fighter.takeoff - dt);
     if (!fighter.takeoff) launchJump(fighter);
   } else if (!fighter.strike && (!fighter.stun || fighter.guardStun) && !fighter.landing && !fighter.downed) {
-    fighter.face = other.x >= fighter.x ? 1 : -1;
+    if (!fighter.jumping || !fighter.model.jumpPivots) fighter.face = other.x >= fighter.x ? 1 : -1;
     fighter.crouch = input.down && grounded(fighter);
     fighter.guard = input.block && grounded(fighter) && !rageActive(fighter);
     if (!fighter.guard && !fighter.stun && grounded(fighter) && fighter.backstepUntil > combatTime && !fighter.exhausted && fighter.stamina >= 22) {
@@ -674,7 +713,8 @@ function moveFighter(fighter, other, input, dt) {
   }
   const from = fighter.x;
   const jumping = fighter.jumping;
-  integrateAir(fighter, dt);
+  integrateAir(fighter, airDt);
+  if (jumping && !fighter.jumping && fighter.model.jumpPivots) fighter.face = other.x >= fighter.x ? 1 : -1;
   if (stageBounds.maxSeparation !== undefined) fighter.x = clampFighterTravel(fighter.x, other.x, stageBounds);
   if (jumping) trackWetAnchorEscape(wetAnchorAim, from, fighter.x);
   fighter.x = clampFighterTravel(fighter.x + fighter.knock * dt, other.x, stageBounds);
@@ -704,12 +744,32 @@ function canAnimateLocomotion(fighter) {
   return !fighter.crouch && canAnimateStance(fighter);
 }
 
+function advanceGuardMotion(fighter, dt) {
+  if (!fighter.model.groundCombatPivots) return;
+  const level = fighter.crouch ? 'low' : 'high';
+  const previous = fighter.guardMotion;
+  if (fighter.guard) {
+    const progress = previous?.level === level ? previous.progress : 0;
+    if (progress === 1) return;
+    fighter.guardMotion = { level, progress: Math.min(1, progress + dt / .058) };
+  } else if (previous?.level === level && canAnimateStance(fighter) && !fighter.walking) {
+    const progress = Math.max(0, previous.progress - dt / .075);
+    fighter.guardMotion = progress ? { level, progress } : null;
+  } else {
+    fighter.guardMotion = null;
+  }
+}
+
 function advanceStance(fighter, dt) {
+  advanceGuardMotion(fighter, dt);
   if (!fighter.model.stanceTransitions) return;
   const target = Number(Boolean(fighter.crouch));
   if (!canAnimateStance(fighter)) {
     fighter.stanceFacing = fighter.face;
-    fighter.stanceCrouch = target;
+    if (fighter.guard && fighter.model.groundCombatPivots) {
+      const progress = fighter.stanceCrouch ?? target;
+      fighter.stanceCrouch = progress + clamp(target - progress, -dt / .10, dt / .10);
+    } else fighter.stanceCrouch = target;
     fighter.stanceTurn = 0;
     return;
   }
@@ -1193,8 +1253,24 @@ function crossingBodies(first, second) {
     (second.jumping && !second.strike && grounded(first) && !first.downed);
 }
 
+function jumpAgainstGround(fighter, other) {
+  return fighter.jumping && fighter.model.jumpPivots && !fighter.strike?.ability && grounded(other) && !other.downed;
+}
+
+function jumpBodyGap(jumper, opponent, groundGap) {
+  const stanceHeight = opponent.model.heightCm * fighterScale * 182 / 175;
+  const opponentHeight = stanceHeight * (opponent.crouch ? .72 : 1);
+  const progress = clamp(jumper.airTime / (2 * jumper.model.jump / jumpGravity), 0, 1);
+  const tuckLift = jumper.model.heightCm * fighterScale * 182 / 175 * .10 * Math.sin(Math.PI * progress) ** 2;
+  const overlap = jumper.y - tuckLift - (floor - opponentHeight);
+  // The body clearance grows continuously as the legs descend, regardless of which cel is drawn.
+  return groundGap * easeGrapple(overlap / (opponentHeight * .65));
+}
+
 function pushboxGap(left, right) {
   if (left.wetRitual || right.wetRitual) return 0;
+  if (jumpAgainstGround(left, right)) return jumpBodyGap(left, right, standingBodyGap(left, right));
+  if (jumpAgainstGround(right, left)) return jumpBodyGap(right, left, standingBodyGap(left, right));
   if (crossingBodies(left, right)) return jumpSilhouetteGap(left, right);
   if (left.y - 6 < bodyTop(right) + 22 || right.y - 6 < bodyTop(left) + 22) return 0;
   return bodyGap(left, right);
@@ -1211,11 +1287,16 @@ function separateFighters() {
     if (right.walking && right.x < right.lastX) right.movementPose = Math.min(1, clearance / 52);
   }
   if (right.x - left.x >= gap) return;
-  const pushing = !crossingBodies(left, right) && grounded(left) && grounded(right) &&
+  const crossing = crossingBodies(left, right);
+  const pushing = !crossing && grounded(left) && grounded(right) &&
     (left.walking && left.x > left.lastX || right.walking && right.x < right.lastX);
   const leftX = left.x;
   const rightX = right.x;
-  left.x = clamp((left.x + right.x - gap) / 2, stageBounds.left, stageBounds.right - gap);
+  let separatedLeft = (left.x + right.x - gap) / 2;
+  // During a passive leap, resolve contact on the moving fighter before shifting a grounded opponent.
+  if (jumpAgainstGround(left, right) && right.x === right.lastX) separatedLeft = right.x - gap;
+  else if (jumpAgainstGround(right, left) && left.x === left.lastX) separatedLeft = left.x;
+  left.x = clamp(separatedLeft, stageBounds.left, stageBounds.right - gap);
   right.x = left.x + gap;
   if (pushing) {
     left.bodyPushed = left.x !== leftX;
@@ -2019,6 +2100,7 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
   target.reaction = {
     kind: reaction, age: 0, length: Math.max(disorientation, guarded ? .125 : move.hazard ? .095 : reactionLength),
     from: face, finisher: guarded ? 0 : move.finisher, disoriented, followUp,
+    guardLevel: guarded ? (target.crouch ? 'low' : 'high') : undefined,
     strongDisorientation: Boolean(disorientation && (move.strongDisorientation || target.reaction?.strongDisorientation && target.stun))
   };
   if (!guarded && move.interruptsSeries && target.strike) {

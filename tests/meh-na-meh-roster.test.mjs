@@ -746,24 +746,89 @@ test('a contact strike shows the windup, extension and follow-through in their o
   const frames = runInContext(`
     const seen = [];
     const canvas = {save(){},restore(){},translate(){},scale(){},rotate(){},drawImage(sprite){seen.push(sprite.src)}};
-    const fighter = {model:fighterRoster[0], hp:125, x:400, y:floor, vy:0, face:1};
-    const move = fighter.model.moves.highPunch;
-    startStrike(fighter, move);
-    for (const elapsed of [0, move.startup - .001, move.startup, move.startup + move.active + .01,
-      move.startup + move.active + .055, move.startup + move.active + move.recovery * .98]) {
-      fighter.strike.elapsed = elapsed;
-      drawFighter(canvas, fighter, false);
+    for (const model of fighterRoster.slice(0, 2)) {
+      for (const move of [model.moves.highPunch, model.moves.highKick]) {
+        const fighter = {model, hp:125, x:400, y:floor, vy:0, face:1};
+        startStrike(fighter, move);
+        for (const elapsed of [0, move.startup - .001, move.startup, move.startup + move.active + move.recovery * .1,
+          move.startup + move.active + move.recovery * .65, move.startup + move.active + move.recovery * .98]) {
+          fighter.strike.elapsed = elapsed;
+          drawFighter(canvas, fighter, false);
+        }
+      }
     }
     JSON.stringify(seen);
   `, context)
-  assert.deepEqual(JSON.parse(frames), [
-    'assets/nikitos-idle.webp',
-    'assets/nikitos-block-stand.webp',
-    'assets/nikitos-jab.webp',
-    'assets/nikitos-jab.webp',
-    'assets/nikitos-block-stand.webp',
-    'assets/nikitos-idle.webp',
-  ])
+  const poses = ['jab-windup','jab-extend','jab','jab-retract','jab-settle','idle',
+    'kick-shift','kick-chamber','kick','kick-retract','kick-settle','idle']
+  assert.deepEqual(JSON.parse(frames), ['nikitos','shushun'].flatMap(id=>poses.map(pose=>`assets/${id}-${pose}.webp`)))
+})
+
+test('high and low guard cels enter, absorb contact and return without delaying the actual guard', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    JSON.stringify(fighterRoster.slice(0,2).flatMap(model=>[false,true].map(crouch=>{
+      const fighter = {model,hp:125,x:400,y:floor,vy:0,face:1,crouch,guard:true};
+      const level = crouch ? 'low' : 'high';
+      advanceGuardMotion(fighter,.01);
+      const enter = fighterFrame(fighter).pose;
+      const instantGuard = fighter.guard;
+      advanceGuardMotion(fighter,.06);
+      const hold = fighterFrame(fighter).pose;
+      fighter.reaction = {kind:'guard',age:0,length:.125,guardLevel:level};
+      const impact = fighterFrame(fighter).pose;
+      fighter.reaction = null;
+      fighter.guard = false;
+      advanceGuardMotion(fighter,.01);
+      const exit = fighterFrame(fighter).pose;
+      advanceGuardMotion(fighter,.075);
+      return {level,enter,instantGuard,hold,impact,exit,settled:fighterFrame(fighter).pose};
+    })));
+  `, context)
+  for (const row of JSON.parse(result)) {
+    assert.deepEqual(row, {level:row.level, enter:`guard-${row.level}-enter`, instantGuard:true,
+      hold:`guard-${row.level}`, impact:`guard-${row.level}-impact`, exit:`guard-${row.level}-enter`,
+      settled:row.level==='low'?'guard':'idle'})
+  }
+})
+
+test('raising or lowering the pilot guard preserves the pushbox within the same stance', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    JSON.stringify(fighterRoster.slice(0,2).flatMap(model=>[false,true].map(crouch=>{
+      const sprites = fighterCollisionSprites.get(model.id);
+      const stance = crouch ? 'guard' : 'idle';
+      const block = crouch ? 'guard-low' : 'guard-high';
+      const body = {left:.25,right:.75,top:.1,bottom:.9};
+      const arms = {...body,right:.95};
+      spriteSilhouettes.set(sprites[stance],{rows:[body],bounds:body});
+      spriteSilhouettes.set(sprites[block],{rows:[arms],bounds:arms});
+      const fighter = {model,hp:125,x:400,y:floor,vy:0,face:1,crouch,guard:false};
+      const normal = groundProfile(fighter);
+      fighter.guard = true;
+      return normal === groundProfile(fighter);
+    })));
+  `, context)
+  assert.deepEqual(JSON.parse(result), [true,true,true,true])
+})
+
+test('switching directly between standing and crouching blocks uses the intermediate stance cels', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    JSON.stringify(fighterRoster.slice(0,2).map(model=>{
+      const fighter = {model,hp:125,x:400,y:floor,vy:0,face:1,crouch:true,guard:true,stanceCrouch:0};
+      const down = new Set(), up = new Set();
+      for (let i=0;i<20;i++) { advanceStance(fighter,1/120); down.add(fighterFrame(fighter).pose); }
+      fighter.crouch=false;
+      for (let i=0;i<20;i++) { advanceStance(fighter,1/120); up.add(fighterFrame(fighter).pose); }
+      return {down:[...down],up:[...up],guard:fighter.guard};
+    }));
+  `, context)
+  for (const row of JSON.parse(result)) {
+    assert.deepEqual(row.down, ['crouch-transition-1','crouch-transition-2','guard-low'])
+    assert.deepEqual(row.up, ['crouch-transition-2','crouch-transition-1','guard-high'])
+    assert.equal(row.guard,true)
+  }
 })
 
 test('a combo buffers the next input until the first impact has had time to read', () => {
@@ -952,7 +1017,89 @@ test('a rotated silhouette rejects a contact in the empty corner of its enclosin
       hitsInCorners:corners.filter(([x,y]) => hurtboxContact(body, boxAt(x,y))).length
     });
   `, context)
-  assert.deepEqual(JSON.parse(results), {pose:'assets/nikitos-tuck.webp', angle:true, middle:true, hitsInCorners:0})
+  assert.deepEqual(JSON.parse(results), {pose:'assets/nikitos-jump-apex.webp', angle:true, middle:true, hitsInCorners:0})
+})
+
+test('pilot jump clips select separate anticipation, flight, landing and visible contact cels', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 0;
+    JSON.stringify(fighterRoster.slice(0,2).map(model => {
+      const base = {model, hp:125, x:400, y:floor, vy:0, face:1};
+      const flight = 2 * model.jump / jumpGravity;
+      const airborne = {...base, y:floor-120, vy:-100, jumping:true, airTime:flight*.45, roll:0};
+      const moves = [model.moves.airPunch, model.moves.airKick];
+      return {
+        poses: [
+          {...base, takeoff:jumpTakeoffTime(model)}, {...base, takeoff:.01},
+          ...[.03,.15,.45,.85].map(progress=>({...airborne, airTime:flight*progress})),
+          {...base, jumpLanding:true, landing:.1}, {...base, jumpLanding:true, landing:.02}, base
+        ].map(fighter=>fighterFrame(fighter).pose),
+        attacks: moves.map(move=>[0,move.startup+.01,move.startup+move.active+.01].map(elapsed=>
+          fighterFrame({...airborne,strike:{move,elapsed,face:1}}).pose)),
+        interpolation: renderFlightY({...airborne,previousTickY:floor-116}, .25)
+      };
+    }));
+  `, context)
+  for (const fighter of JSON.parse(result)) {
+    assert.deepEqual(fighter.poses, ['jump-anticipate','jump-push','jump-push','jump-rise','jump-apex','jump-fall','jump-land','jump-anticipate','idle'])
+    assert.deepEqual(fighter.attacks, [['jump-windup','jump-punch','jump-windup'],['jump-windup','jump-kick','jump-windup']])
+    assert.equal(fighter.interpolation, 305)
+  }
+})
+
+test('a spent pilot jump discards airborne repeats and consumes only the time until touchdown', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 1;
+    const effects = [];
+    const playSound = () => {};
+    const model = fighterRoster[0];
+    const fighter = {model, index:0, x:400, y:floor-8, vy:300, airX:380, face:1,
+      jumping:true, airTime:.85, airSpent:true, roll:1, knock:0, jumpUntil:0,
+      strike:{move:model.moves.airPunch}, buffer:[], commands:[], cooldowns:new Map()};
+    recordCombatInput(fighter,{jump:true,direction:1,commands:[{key:'highPunch'}]});
+    const ignored = [fighter.buffer.length,fighter.commands.length,fighter.jumpUntil];
+    const flight = airTimeRemaining(fighter);
+    integrateAir(fighter,.06);
+    JSON.stringify({ignored,flight,x:fighter.x,y:fighter.y,landing:fighter.landing,
+      jumping:fighter.jumping,strike:fighter.strike,jumpLanding:fighter.jumpLanding});
+  `, context)
+  const state = JSON.parse(result)
+  assert.deepEqual(state.ignored, [0,0,0])
+  assert.ok(Math.abs(state.x - (400 + 380 * state.flight)) < 1e-8)
+  assert.ok(Math.abs(state.landing - (.15 - .06 + state.flight)) < 1e-8)
+  assert.equal(state.y, 422)
+  assert.equal(state.jumping, false)
+  assert.equal(state.strike, null)
+  assert.equal(state.jumpLanding, true)
+})
+
+test('jump pushboxes open and close continuously and leave the stationary rival in place', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 0;
+    const stageBounds = {left:0,right:1100};
+    const model = fighterRoster[0], rival = fighterRoster[1];
+    const jumper = {model,x:420,lastX:410,y:floor,vy:-model.jump,jumping:true,airTime:0,face:1};
+    const target = {model:rival,x:480,lastX:480,y:floor,vy:0,face:-1};
+    const fighters = [jumper,target], duration = 2*model.jump/jumpGravity;
+    const gaps = Array.from({length:121},(_,i)=>{
+      const time = duration*i/120;
+      jumper.airTime = time;
+      jumper.y = floor-model.jump*time+jumpGravity*time*time/2;
+      return pushboxGap(jumper,target);
+    });
+    jumper.y = floor-25;
+    jumper.airTime = .025;
+    separateFighters();
+    JSON.stringify({gaps, targetX:target.x, jumperX:jumper.x});
+  `, context)
+  const { gaps, targetX, jumperX } = JSON.parse(result)
+  assert.equal(gaps[60], 0)
+  assert.ok(Math.max(...gaps.slice(1).map((gap, i) => Math.abs(gap - gaps[i]))) < 8)
+  assert.equal(targetX, 480)
+  assert.ok(jumperX < 420)
 })
 
 test('a jab contacts the canonical fist in either direction and ignores cosmetic sprite changes', () => {
@@ -1100,7 +1247,8 @@ test('motion preferences do not change the combat pose or its rotated silhouette
     const fighters = [
       {...base, y:floor-100, vy:-10, jumping:true, roll:1, airTime:(2*model.jump/jumpGravity)*.32},
       {...base, strike:{move, elapsed:move.startup*.75, face:1}},
-      {...base, strike:{move, elapsed:move.startup+move.active+.01, face:1}}
+      {...base, strike:{move, elapsed:move.startup+move.active+.01, face:1}},
+      {...base, strike:{move:model.moves.lowPunch, elapsed:model.moves.lowPunch.startup*.75, face:1}}
     ];
     const capture = preference => {
       reducedMotion.matches = preference;
@@ -1115,7 +1263,9 @@ test('motion preferences do not change the combat pose or its rotated silhouette
     JSON.stringify({normal:capture(false), reduced:capture(true)});
   `, context)
   const { normal, reduced } = JSON.parse(result)
-  assert.ok(normal.every(view => view.angle !== 0))
+  assert.ok(normal[0].angle !== 0 && normal[3].angle !== 0)
+  assert.equal(normal[1].angle, 0)
+  assert.equal(normal[2].angle, 0)
   assert.deepEqual(reduced, normal)
 })
 
@@ -1340,13 +1490,14 @@ test('natural jumps clear the tallest stance without slowing knockback flights',
     const jumps = fighterRoster.map(model => {
       const jumper = { jumping:true };
       const acceleration = gravityFor(jumper);
-      return { headroom: model.jump ** 2 / (2 * acceleration) - tallest,
+      return { tucked: Boolean(model.jumpPivots), headroom: model.jump ** 2 / (2 * acceleration) - tallest,
         airtime: 2 * model.jump / acceleration };
     });
     JSON.stringify({ jumps, knockbackGravity: gravityFor({ jumping:false }) });
   `, context)
   const { jumps, knockbackGravity } = JSON.parse(result)
-  assert.ok(jumps.every(({ headroom, airtime }) => headroom >= 25 && airtime <= 1.05))
+  // The calibrated tuck cels lift their soles above the simulated root.
+  assert.ok(jumps.every(({ tucked, headroom, airtime }) => headroom >= (tucked ? 0 : 25) && airtime <= 1.05))
   assert.equal(knockbackGravity, 1540)
 })
 

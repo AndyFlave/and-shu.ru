@@ -53,9 +53,20 @@ registerFighter({
     ],
     turn: { pose: 'stance-turn', pivot: .49441 }
   },
+  jumpPivots: {
+    'jump-anticipate': .51220, 'jump-push': .49091, 'jump-rise': .49130,
+    'jump-apex': .45570, 'jump-fall': .52412, 'jump-land': .55420,
+    'jump-windup': .54577, 'jump-punch': .35946, 'jump-kick': .25854
+  },
+  groundCombatPivots: {
+    'jab-windup': .50000, 'jab-extend': .45316, 'jab-retract': .48299, 'jab-settle': .50000,
+    'kick-shift': .52924, 'kick-chamber': .37581, 'kick-retract': .40525, 'kick-settle': .46473,
+    'guard-high-enter': .49834, 'guard-high-impact': .49839, 'guard-low-enter': .50223, 'guard-low-impact': .50000
+  },
+  kickSupportShift: .36234,
   grabbedPose: 'hiccup-ready',
   poseRotation: { drive: .22 },
-  speed: 294, airSpeed: 412, jump: 1104, width: 23, height: 153, spark: '#ecc783', throwStyle: 'shoulder',
+  speed: 294, airSpeed: 412, jump: 1047, width: 23, height: 153, spark: '#ecc783', throwStyle: 'shoulder',
   moves: buildNormals({
     highPunch: { reach: 98 },
     lowPunch: { reach: 79, height: 102 },

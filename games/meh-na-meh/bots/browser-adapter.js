@@ -46,16 +46,21 @@ function botProjectedPose(fighter,time,followWalk,strike=fighter.strike) {
   const elapsed = strike && strike.elapsed+time;
   const reaction = fighter.reaction;
   const reactionAge = reaction && reaction.age+time;
-  return {...fighter,x:clamp(fighter.x+walk+backstep+drift+airSpeed*air+shift,stageBounds.left,stageBounds.right),
+  const jumpLanded = landed && (fighter.jumping || launches);
+  const airSpent = !launches && (fighter.airSpent || fighter.jumping && Boolean(strike));
+  const landing = jumpLanded ? Math.max(0,jumpLandingTime({...fighter,strike,airSpent})-(airTime-air)) : Math.max(0,fighter.landing-time);
+  const projected = {...fighter,x:clamp(fighter.x+walk+backstep+drift+airSpeed*air+shift,stageBounds.left,stageBounds.right),
     y,vy:landed?0:vy+acceleration*air,airX:landed?0:airSpeed,walking,downed:hurt,airTime:launches?air:fighter.airTime+air,
     crouch:fighter.crouch&&!airborne,guard:fighter.guard&&!airborne,
     stride:fighter.stride+walkTime*(fighter.running?23:13)*walkDirection,
-    landing:landed && (fighter.jumping||launches) ? Math.max(0,(fighter.airSpent?.093:.058)-(airTime-air)) : Math.max(0,fighter.landing-time),
+    landing,jumpLanding:landing>0 && (jumpLanded || fighter.jumpLanding),
     takeoff:Math.max(0,fighter.takeoff-time),roll:landed?0:launches?direction:fighter.roll,
-    jumping:!landed && (launches || fighter.jumping),
+    jumping:!landed && (launches || fighter.jumping),airSpent,
     backstep:Math.max(0,fighter.backstep-time),
-    strike:strike && elapsed>=0 && elapsed<expiry && !(landed&&fighter.airSpent) ? {...strike,elapsed} : null,
+    strike:strike && elapsed>=0 && elapsed<expiry && !(landed&&airSpent) ? {...strike,elapsed} : null,
     reaction:reaction && (reactionAge<=reaction.length || hurt || y<floor) ? {...reaction,age:reactionAge} : null};
+  if (projected.model.groundCombatPivots) advanceStance(projected,time);
+  return projected;
 }
 
 function botTargetForecast(fighter,followWalk,strike=fighter.strike) {
@@ -265,9 +270,10 @@ function botAirDive(actor,dive,targetAt,guardDelay) {
 }
 
 function botJumpAttack(actor,targetAt,dive,allowNormal,guardDelay,canProbe) {
-  const takeoff={...actor,takeoff:.037,jumpDirection:actor.face,knock:0,airSpent:false};
+  const takeoff={...actor,takeoff:jumpTakeoffTime(actor.model),jumpDirection:actor.face,knock:0,airSpent:false};
   let normal=false;
-  for (const time of [.19,.33,.49,.59]) {
+  const attackTimes=actor.model.jumpPivots ? [.19,.33,.49,.59,.79] : [.19,.33,.49,.59];
+  for (const time of attackTimes) {
     const source=botProjectedPose(takeoff,time,false);
     const target=timeAhead=>targetAt(time+timeAhead);
     const drop=dive && botAirDive(source,dive,target,guardDelay-time);
@@ -282,7 +288,7 @@ function botJumpAttack(actor,targetAt,dive,allowNormal,guardDelay,canProbe) {
     for (const direction of [0, actor.face]) {
       const start={...takeoff,jumpDirection:direction};
       for (const fraction of [.65,.73,.81,.88]) {
-        const time=.037+fraction*2*actor.model.jump/jumpGravity;
+        const time=takeoff.takeoff+fraction*2*actor.model.jump/jumpGravity;
         const source=botProjectedPose(start,time,false);
         const target=timeAhead=>targetAt(time+timeAhead);
         if (botAirSpin(source,target)!==null) return {dive:false,airSpin:true,direction:direction?'forward':null};
@@ -495,7 +501,7 @@ function readBotView(actor,rival,pilot,frame) {
       gap<Math.max(0,speed-approach)*.65 && (!threat || threat.eta>.18);
     if (chargeMove && view.room<120 && !view.cornerJump && clearance>=120 && gap<248 &&
         Math.min(threat?.eta??Infinity,rangedRelease)>.20) {
-      const takeoff={...actor,takeoff:.037,jumpDirection:actor.face,knock:0};
+      const takeoff={...actor,takeoff:jumpTakeoffTime(actor.model),jumpDirection:actor.face,knock:0};
       view.spaceExit=[.43,.57,.72].some(at=>{
         const jumper=botProjectedPose(takeoff,at,false);
         const target=targetAt(at).body;

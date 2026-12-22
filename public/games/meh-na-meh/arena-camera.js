@@ -1,6 +1,8 @@
 'use strict';
 
 const arenaViewport = Object.freeze({ width: 1100, height: 510 });
+const arenaJumpHeadroom = 70;
+const arenaCanvasHeight = arenaViewport.height + arenaJumpHeadroom;
 const arenaPresentationHeight = 600;
 const arenaComfortHeight = 687.5;
 const arenaMinimumViewWidth = 760;
@@ -20,9 +22,9 @@ function fitArenaPresentation(width, height, pixelRatio, requiredWidth = 0) {
   return {
     viewWidth,
     displayWidth: viewWidth * scale,
-    displayHeight: arenaViewport.height * scale,
+    displayHeight: arenaCanvasHeight * scale,
     renderWidth: Math.round(viewWidth * renderScale),
-    renderHeight: Math.round(arenaViewport.height * renderScale),
+    renderHeight: Math.round(arenaCanvasHeight * renderScale),
     renderScale
   };
 }

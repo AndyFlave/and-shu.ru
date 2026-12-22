@@ -170,5 +170,16 @@ function registerFighter(fighter) {
       throw new RangeError('Invalid stance transitions for fighter: ' + fighter.id);
     }
   }
+  if (fighter.jumpPivots && Object.values(fighter.jumpPivots).some(pivot =>
+    !Number.isFinite(pivot) || pivot < 0 || pivot > 1)) {
+    throw new RangeError('Invalid jump pivots for fighter: ' + fighter.id);
+  }
+  if (fighter.groundCombatPivots && Object.values(fighter.groundCombatPivots).some(pivot =>
+    !Number.isFinite(pivot) || pivot < 0 || pivot > 1)) {
+    throw new RangeError('Invalid ground combat pivots for fighter: ' + fighter.id);
+  }
+  if (fighter.kickSupportShift !== undefined && (!Number.isFinite(fighter.kickSupportShift) || fighter.kickSupportShift < 0)) {
+    throw new RangeError('Invalid kick support shift for fighter: ' + fighter.id);
+  }
   fighterRoster.push(fighter);
 }
