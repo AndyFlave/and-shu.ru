@@ -6,7 +6,7 @@ import { createContext, runInContext } from 'node:vm'
 
 const gameRoot = new URL('../public/games/meh-na-meh/', import.meta.url)
 const read = path => readFileSync(new URL(path, gameRoot), 'utf8')
-const scripts = [...read('index.html').matchAll(/<script defer src="([^"]+)"/g)].map(([, path]) => path)
+const scripts = [...read('index.html').matchAll(/<script defer src="([^"]+)"/g)].map(([, path]) => path.split('?')[0])
 
 function loadRoster(before = 'game.js') {
   const images = []
@@ -417,7 +417,8 @@ test('every fighter from the game entry point has loadable art and a finisher re
     assert.equal(profiles[index], 'fighters/' + fighter.id + '.js')
     const sprites = fighterSprites.get(fighter.id)
     const portrait = 'assets/' + (fighter.art ?? fighter.id) + '-portrait.webp'
-    for (const path of [portrait, ...Object.values(sprites).map(sprite => sprite.src)]) {
+    const versusPortrait = 'assets/versus-portrait-' + fighter.id + '.webp'
+    for (const path of [portrait, versusPortrait, ...Object.values(sprites).map(sprite => sprite.src)]) {
       assert.ok(existsSync(new URL(path, gameRoot)), 'Missing sprite: ' + path)
     }
     const finisher = finishers[fighter.id]
@@ -1629,6 +1630,33 @@ test('a knockdown at either wall keeps the visible falling silhouette within the
   }
 })
 
+test('contact shadow uses the visible sole silhouette and mirrors its support correctly', () => {
+  const context = loadRoster()
+  const result = runInContext(`
+    (() => {
+      const frame = {naturalWidth:100,naturalHeight:200};
+      const rows = [
+        {left:.05,right:.95,top:.2,bottom:.25},
+        {left:.18,right:.36,top:.94,bottom:.98},
+        {left:.64,right:.85,top:.94,bottom:.98}
+      ];
+      spriteSilhouettes.set(frame,silhouetteFromRows(rows));
+      const view = {frame,pose:'idle',x:500,y:422,face:1,angle:0,width:100,height:200,drawX:-50,drawY:-197};
+      const right = shadowSupport(view);
+      const left = shadowSupport({...view,face:-1});
+      const prone = shadowSupport({...view,pose:'prone-rest'});
+      return {right,left,prone:{left:prone.left,right:prone.right},missing:shadowSupport(null)};
+    })()
+  `, context)
+  assert.equal(result.right.left, 468)
+  assert.equal(result.right.right, 535)
+  assert.equal(result.left.left, 465)
+  assert.equal(result.left.right, 532)
+  assert.equal(result.prone.left, 455)
+  assert.equal(result.prone.right, 545)
+  assert.equal(result.missing, null)
+})
+
 test('body collisions keep fighters apart on the ground and allow clear jumps', () => {
   const context = loadCombat()
   const result = runInContext(`
@@ -2495,7 +2523,10 @@ test('roster navigation reaches every fighter without selecting the reserved cen
 
 test('only registered pre-fight secret codes change match rules', () => {
   const context = loadRoster()
+  assert.equal(runInContext('versusCodeSymbols.length', context), 10)
+  assert.equal(runInContext('new Set(versusCodeSymbols).size', context), 10)
   assert.equal(runInContext('versusCodeRule([0,0,0,0,0,0])', context), null)
   assert.equal(runInContext('versusCodeRule([1,2,3,3,2,1]).withoutTimer', context), true)
   assert.equal(runInContext('versusCodeRule([1,2,3,3,2,0])', context), null)
+  assert.equal(runInContext('versusCodeRule([4,5,6,7,8,9])', context), null)
 })

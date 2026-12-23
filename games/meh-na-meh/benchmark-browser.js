@@ -219,10 +219,9 @@ async page => {
     }
     const start = Date.now();
     await page.locator('#roster-fight').click();
-    await page.locator('#versus-start').click({ timeout: 90000 });
-    await page.waitForFunction(() => screen === 'intro' || screen === 'fight');
+    await page.waitForFunction(() => versusMatch?.phase === 'ready' || screen === 'intro' || screen === 'fight', null, { timeout: 90000 });
     const loadMs = Date.now() - start;
-    await page.waitForFunction(() => screen === 'fight');
+    await page.waitForFunction(() => screen === 'fight', null, { timeout: 90000 });
     const loaded = await page.evaluate(() => fighters.every(fighter =>
       [...fighterArtImages.get(fighter.model.id).values()].every(image => image.naturalWidth)));
     if (!loaded) throw Error('Selected artwork is incomplete');

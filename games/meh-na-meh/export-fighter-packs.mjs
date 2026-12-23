@@ -3,7 +3,7 @@ import { createContext, runInContext } from 'node:vm'
 
 const root = new URL('../../public/games/meh-na-meh/', import.meta.url)
 const readSource = path => readFileSync(new URL(path, root), 'utf8')
-const scripts = [...readSource('index.html').matchAll(/<script defer src="([^\"]+)"/g)].map(([, path]) => path)
+const scripts = [...readSource('index.html').matchAll(/<script defer src="([^\"]+)"/g)].map(([, path]) => path.split('?')[0])
 const context = createContext({ Image: class {}, matchMedia: () => ({ matches: false }) })
 for (const script of scripts.slice(0, scripts.indexOf('game.js'))) {
   runInContext(readSource(script), context, { filename: script })

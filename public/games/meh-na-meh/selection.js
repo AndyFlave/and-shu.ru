@@ -21,7 +21,10 @@ function nextRosterSlot(slot, dx, dy) {
   return row[(row.indexOf(slot) + dx + row.length) % row.length];
 }
 
-const versusCodeSymbols = ['○', '◆', '✦', '◈'];
+const versusCodeSymbols = [
+  'Химера', 'Когти', 'Рогатый череп', 'Змея',
+  'Ворон', 'Паук', 'Волк', 'Кабан', 'Летучая мышь', 'Скорпион'
+];
 const versusCodeActions = ['highPunch', 'lowPunch', 'lowKick'];
 const versusCodes = new Map([['123321', { name: 'Без таймера', withoutTimer: true }]]);
 const versusCodeRule = code => versusCodes.get(code.join('')) ?? null;

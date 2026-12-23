@@ -83,9 +83,11 @@ test('presentation fits proportionally, including the jump headroom, and caps th
     assert.ok(Math.abs(fit.displayWidth / fit.displayHeight - fit.viewWidth / 580) < 1e-10)
     assert.ok(Math.abs(fit.renderWidth - fit.renderHeight * fit.viewWidth / 580) < 2)
     assert.ok(fit.renderWidth <= 2200 && fit.renderHeight <= 1160)
-    const floorPosition = height * 422 / 510
-    assert.ok(floorPosition - fit.displayHeight * (422 + 70) / 580 >= 0)
-    assert.ok(floorPosition + fit.displayHeight * 88 / 580 <= height + 1e-8)
+    for (const anchor of [422 / 510, 481 / 564]) {
+      const floorPosition = height * anchor
+      assert.ok(floorPosition - fit.displayHeight * (422 + 70) / 580 >= 0)
+      assert.ok(floorPosition + fit.displayHeight * 88 / 580 <= height + 1e-8)
+    }
   }
   const fullHd = fitArenaPresentation(1920, 1080, 1)
   assert.ok(fullHd.renderWidth >= 1920)

@@ -20,7 +20,8 @@ const musicExtension = document.createElement('audio').canPlayType('audio/flac')
 const soundtrack = name => 'assets/' + name + musicExtension;
 const arenas = [
   { id: 'kvartira', name: 'Квартира', music: soundtrack('kvartirny-shum'), snow: false,
-    width: 1875, background: 'kvartira-panorama.webp', backgroundAspect: 2072 / 564, healthBonuses: { katyukha: 15 } },
+    width: 1875, background: 'kvartira-panorama.webp', backgroundAspect: 2072 / 564, floorPosition: 481 / 564,
+    contactShadows: true, healthBonuses: { katyukha: 15 } },
   { id: 'lesopunkt', name: 'Лесопункт', music: soundtrack('lesopunkt-boy'), snow: true, backgroundAspect: 1672 / 941 },
   { id: 'u-reno', name: 'У Renault', music: soundtrack('holodnyy-motor'), snow: true, backgroundAspect: 1672 / 941 },
   { id: 'zimniy-dvor', name: 'Зимний двор', music: soundtrack('dvorovaya-pogonya'), snow: true, backgroundAspect: 1672 / 941 },
@@ -87,10 +88,15 @@ const rosterView = {
 };
 const versusView = {
   panel: element('versus'), title: element('versus-title'), players: [...document.querySelectorAll('[data-versus-player]')],
-  back: element('versus-back'), start: element('versus-start'), arena: element('versus-arena'),
+  arena: element('versus-arena'),
   slots: element('versus-code-slots'), codeStatus: element('versus-code-status'),
   progress: element('versus-progress'), status: element('versus-status')
 };
+const versusExtraSymbols = createGameImage('assets/versus-symbols-extra.webp');
+const versusDuration = 8.5;
+const versusPortraitGrace = 2;
+const versusRetryDelay = 1.5;
+const versusAttempts = 3;
 const guidePreferenceKey = 'meh-na-meh.guide';
 const guide = {
   dialog: element('move-guide'), open: element('open-guide'), close: element('close-guide'),
@@ -140,6 +146,13 @@ const selectionTrack = new Audio(soundtrack('vybor-boytsov'));
 selectionTrack.loop = true;
 selectionTrack.volume = .43;
 selectionTrack.preload = 'none';
+const versusTrack = new Audio(soundtrack('pered-boem'));
+versusTrack.loop = true;
+versusTrack.volume = .36;
+versusTrack.preload = 'none';
+const versusVoice = new Audio(soundtrack('pered-boem-golos'));
+versusVoice.volume = .78;
+versusVoice.preload = 'none';
 const arenaTrack = new Audio(arenas[0].music);
 arenaTrack.loop = true;
 arenaTrack.volume = 0;
@@ -249,7 +262,7 @@ function updateArenaCamera(dt, renderFraction = 1) {
   const center = showingBattle ? (cameraLeft + renderViewport.width / 2 - arenaBounds.left) / width : .5;
   const panorama = fitArenaPanorama(stageSize.width, stageSize.height, width, arena.backgroundAspect, center, renderViewport.width);
   const style = view.stage.style;
-  const size = panorama.width + 'px auto';
+  const size = panorama.width + 'px';
   const position = panorama.position * 100 + '%';
   if (style.getPropertyValue('--arena-background-size') !== size) style.setProperty('--arena-background-size', size);
   if (style.getPropertyValue('--arena-background-x') !== position) style.setProperty('--arena-background-x', position);
@@ -670,6 +683,7 @@ function togglePause() {
 }
 
 function activate() {
+  if (screen === 'versus') return;
   unlockSound();
   view.action.blur();
   if (roundFade || (roundResult && roundResult.elapsed < roundResult.settle)) return;
@@ -717,7 +731,9 @@ function returnToMainMenu() {
 }
 
 function syncTracks() {
-  for (const [track, playing] of [[selectionTrack, selectionScreen()], [arenaTrack, arenaScreens.has(screen)]]) {
+  const introducing = screen === 'versus' && !document.hidden;
+  for (const [track, playing] of [[selectionTrack, screen === 'roster'], [versusTrack, introducing],
+    [versusVoice, introducing && !versusVoice.ended], [arenaTrack, arenaScreens.has(screen)]]) {
     if (!playing || muted) track.pause();
     else if (track.paused) track.play().then(() => {
       needsSoundGesture = false;
@@ -741,6 +757,15 @@ function updateArenaVolume(dt) {
 function showRoster(open) {
   rosterView.panel.hidden = !open;
   versusView.panel.hidden = screen !== 'versus';
+  settings.open.hidden = screen === 'versus';
+  if (versusView.panel.hidden) {
+    for (const card of versusView.players) {
+      for (const portrait of card.querySelectorAll('img')) {
+        portrait.onload = null;
+        portrait.removeAttribute('src');
+      }
+    }
+  }
   view.stage.classList.toggle('selecting', selectionScreen());
   renderArena(arenas[selectionScreen() ? rosterArena : arenaSlot]);
   syncTracks();
@@ -749,6 +774,8 @@ function showRoster(open) {
 function renderArena(arena) {
   view.stage.dataset.arena = arena.id;
   view.stage.style.setProperty('--arena-background', 'url("assets/' + (arena.background ?? arena.id + '.webp') + '")');
+  view.stage.style.setProperty('--arena-background-aspect', String(arena.backgroundAspect));
+  view.stage.style.setProperty('--floor-position', (100 * (arena.floorPosition ?? floor / arenaViewport.height)) + '%');
   view.stage.style.removeProperty('--arena-background-size');
   view.stage.style.removeProperty('--arena-background-x');
   updateArenaCamera(0);
@@ -775,6 +802,8 @@ function openRoster() {
   rosterReady = [false, false];
   rosterFocus = 0;
   prepareConfirmedRoster();
+  versusTrack.preload = 'auto';
+  versusVoice.preload = 'auto';
   view.veil.hidden = true;
   showRoster(true);
   renderRoster();
@@ -855,11 +884,16 @@ function fightWithSelection() {
   const images = [...new Set(selection)].flatMap(slot => [...fighterArtImages.get(fighterRoster[slot].id).values()]);
   versusMatch = {
     selection, variants: [...rosterVariants], arena: rosterArena, background,
-    images: [...new Set([...images, background])], code: Array(6).fill(0), phase: 'loading'
+    images: [...new Set([...images, background])], code: Array(6).fill(0), phase: 'loading',
+    presentationLeft: versusDuration, portraitWait: 0, attempts: 0, retryLeft: 0
   };
+  versusTrack.currentTime = 0;
+  versusTrack.volume = .36;
+  versusVoice.currentTime = 0;
   screen = 'versus';
   showRoster(false);
   renderVersus();
+  loadGameImage(versusExtraSymbols).catch(() => {});
   versusView.title.focus({ preventScroll: true });
   prepareVersus(versusMatch);
 }
@@ -867,6 +901,7 @@ function fightWithSelection() {
 async function prepareVersus(match) {
   rosterPreparation = match.selection;
   match.phase = 'loading';
+  match.attempts++;
   renderVersusProgress();
   const arena = arenas[match.arena];
   if (arenaTrack.getAttribute('src') !== arena.music) {
@@ -879,13 +914,14 @@ async function prepareVersus(match) {
     match.phase = 'ready';
   } catch {
     match.phase = 'error';
+    match.retryLeft = versusRetryDelay;
   }
   if (versusMatch !== match || screen !== 'versus') return;
   rosterPreparation = null;
   renderVersusProgress();
 }
 
-function backToRoster() {
+function recoverVersusLoad() {
   if (screen !== 'versus') return;
   rosterPreparation = null;
   if (versusMatch) releaseGameImage(versusMatch.background);
@@ -893,16 +929,13 @@ function backToRoster() {
   screen = 'roster';
   showRoster(true);
   renderRoster();
+  rosterView.status.textContent = 'Не удалось подготовить бой. Проверьте подключение и повторите выбор.';
   rosterView.fight.focus({ preventScroll: true });
 }
 
 function startVersusFight() {
   const match = versusMatch;
-  if (screen !== 'versus' || !match || match.phase === 'loading') return;
-  if (match.phase === 'error') {
-    prepareVersus(match);
-    return;
-  }
+  if (screen !== 'versus' || !match || match.phase !== 'ready' || match.presentationLeft > 0) return;
   lineup = match.selection;
   lineupVariants = match.variants;
   arenaSlot = match.arena;
@@ -913,15 +946,26 @@ function startVersusFight() {
   clearGameKeys();
   startMatch();
   showRoster(false);
-  versusView.start.blur();
+  if (versusView.panel.contains(document.activeElement)) document.activeElement.blur();
 }
 
 function renderVersus() {
   const match = versusMatch;
   versusView.arena.textContent = arenas[match.arena].name;
   for (const [index, card] of versusView.players.entries()) {
-    const fighter = fighterRoster[match.selection[index]];
-    card.querySelector('img').src = portraitPath(fighter);
+    const slot = match.selection[index];
+    const fighter = fighterRoster[slot];
+    const portrait = card.querySelector('.versus-portrait-base');
+    const highResolution = card.querySelector('.versus-portrait-hd');
+    portrait.hidden = false;
+    highResolution.hidden = true;
+    portrait.src = portraitPath(fighter);
+    highResolution.onload = () => {
+      if (versusMatch !== match || match.selection[index] !== slot || !highResolution.naturalWidth) return;
+      portrait.hidden = true;
+      highResolution.hidden = false;
+    };
+    highResolution.src = 'assets/versus-portrait-' + fighter.id + '.webp';
     card.querySelector('h3').textContent = fighter.name;
     card.querySelector('.versus-lore').textContent = fighter.lore;
     card.querySelector('blockquote').textContent = '«' + fighter.line + '»';
@@ -935,17 +979,22 @@ function renderVersus() {
 
 function renderVersusCode() {
   const { code } = versusMatch;
-  for (const [index, button] of [...versusView.slots.children].entries()) {
-    button.querySelector('strong').textContent = versusCodeSymbols[code[index]];
-    button.setAttribute('aria-label', 'Игрок ' + (Math.floor(index / 3) + 1) + ', символ ' + (index % 3 + 1) + ', значение ' + code[index]);
+  for (const [player, group] of [...versusView.slots.children].entries()) {
+    for (const [slot, button] of [...group.children].entries()) {
+      const value = code[player * versusCodeActions.length + slot];
+      button.dataset.symbol = String(value);
+      button.setAttribute('aria-label', button.title + ' · ' + versusCodeSymbols[value]);
+    }
   }
   const rule = versusCodeRule(code);
-  versusView.codeStatus.textContent = rule ? 'Код принят · ' + rule.name : code.some(Boolean) ? 'Комбинация не активна' : 'Меняйте символы кнопками X / A / B или щелчком';
+  versusView.slots.dataset.active = String(Boolean(rule));
+  versusView.codeStatus.textContent = rule?.name ?? '';
 }
 
-function cycleVersusCode(index) {
+function cycleVersusCode(player, slot) {
   if (screen !== 'versus' || !versusMatch) return;
   const code = versusMatch.code;
+  const index = player * versusCodeActions.length + slot;
   code[index] = (code[index] + 1) % versusCodeSymbols.length;
   renderVersusCode();
   playSound('pick');
@@ -953,30 +1002,37 @@ function cycleVersusCode(index) {
 
 function renderVersusProgress() {
   if (!versusMatch) return;
-  const { images, phase } = versusMatch;
+  const { images, phase, presentationLeft, attempts } = versusMatch;
   const loaded = images.filter(image => readyGameImages.has(image)).length;
-  versusView.progress.max = images.length;
-  versusView.progress.value = loaded;
+  versusView.progress.max = 1;
+  versusView.progress.value = Math.min(loaded / images.length, 1 - presentationLeft / versusDuration);
   const message = phase === 'ready' ? 'Бойцы и арена готовы' : phase === 'error' ?
-    'Не удалось подготовить ресурсы. Повторите загрузку.' : 'Подготовка ресурсов · ' + loaded + ' / ' + images.length;
+    (attempts < versusAttempts ? 'Повторная загрузка…' : 'Не удалось подготовить бой') : 'Подготовка ресурсов…';
   if (versusView.status.textContent !== message) versusView.status.textContent = message;
-  versusView.start.disabled = phase === 'loading';
-  versusView.start.textContent = phase === 'error' ? 'Повторить загрузку' : 'Начать бой';
 }
 
-function updateVersus(pads) {
-  if (tappedKeys.has('Escape') || pads.some(pad => pad.tap(xbox.lb))) {
-    backToRoster();
-    return;
-  }
+function updateVersus(dt, pads) {
+  const match = versusMatch;
+  if (!match || document.hidden) return;
   for (const [index, pad] of pads.entries()) {
     for (const [slot, action] of versusCodeActions.entries()) {
       if (has(tappedKeys, keymap[index][action]) || pad.tap(attackButtons.find(button => button.id === action).pad)) {
-        cycleVersusCode(index * 3 + slot);
+        cycleVersusCode(index, slot);
       }
     }
   }
-  if (tappedKeys.has('Enter') || pads.some(pad => pad.tap(xbox.menu))) startVersusFight();
+  match.portraitWait += dt;
+  if (match.portraitWait >= versusPortraitGrace || versusView.players.every(card => card.querySelector('img:not([hidden])').complete)) {
+    match.presentationLeft = Math.max(0, match.presentationLeft - dt);
+  }
+  versusTrack.volume = match.phase === 'ready' ? .36 * Math.min(1, match.presentationLeft / .6) : .36;
+  if (match.phase === 'error') {
+    match.retryLeft -= dt;
+    if (match.retryLeft <= 0) {
+      if (match.attempts < versusAttempts) prepareVersus(match);
+      else recoverVersusLoad();
+    }
+  } else if (match.phase === 'ready' && match.presentationLeft <= 0) startVersusFight();
 }
 
 function renderRoster() {
@@ -1237,6 +1293,7 @@ function stepGuideSection(direction, focus = false) {
 }
 
 function openGuide(category, settingsBack = false, slot = selectionScreen() ? rosterCursor[rosterFocus] : lineup[0]) {
+  if (screen === 'versus') return;
   if (settings.dialog.open) settings.dialog.close();
   clearGameKeys();
   guide.settingsBack = settingsBack;
@@ -1307,6 +1364,7 @@ function stepRoundTimeFocus(direction) {
 }
 
 function openSettings() {
+  if (screen === 'versus') return;
   clearGameKeys();
   settings.status.textContent = '';
   renderRoundSettings();
@@ -1760,11 +1818,13 @@ function frame(stamp) {
   lastFrame = stamp;
   const pads = samplePads();
   const gamepadMenu = pads.some(pad => pad.tap(xbox.menu) || (!view.veil.hidden && pad.tap(xbox.a)));
-  const settingsShortcut = paused || screen === 'menu' || selectionScreen();
+  const settingsShortcut = paused || screen === 'menu' || screen === 'roster';
   if (settings.shortcut.hidden === settingsShortcut) settings.shortcut.hidden = !settingsShortcut;
   if (!dialogOpen() && !paused) advanceRoundFlow(dt);
   let combatAdvanced = false;
-  if (settings.dialog.open) {
+  if (screen === 'versus') {
+    updateVersus(dt, pads);
+  } else if (settings.dialog.open) {
     updateSettings(pads);
   } else if (screen === 'opening') {
     openingLeft -= dt;
@@ -1788,14 +1848,13 @@ function frame(stamp) {
   else if (settingsShortcut && pads.some(pad => pad.tap(xbox.y))) openSettings();
   else if (screen === 'finish' || screen === 'fatality') updateFinish(dt, pads);
   else if (screen === 'roster') updateRoster(pads);
-  else if (screen === 'versus') updateVersus(pads);
   else if (tappedKeys.has('Escape') && activeFight()) togglePause();
   else if (tappedKeys.has('Enter') || gamepadMenu) activate();
   else if (!paused && !document.hidden) {
     tick(elapsed, pads);
     combatAdvanced = true;
   }
-  if (versusMatch?.phase === 'loading' && stamp - lastVersusProgress >= 100) {
+  if (versusMatch && stamp - lastVersusProgress >= 100) {
     lastVersusProgress = stamp;
     renderVersusProgress();
   }
@@ -1812,7 +1871,7 @@ function frame(stamp) {
   if (!selectionScreen()) {
     updateArenaCamera(dt, renderFraction);
     drawFight(context, renderViewport, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
-      arenaScreens.has(screen) ? finale : null, showBoxes, cameraLeft, renderFraction);
+      arenaScreens.has(screen) ? finale : null, showBoxes, cameraLeft, renderFraction, arena.contactShadows);
   }
   requestAnimationFrame(frame);
 }
@@ -1830,6 +1889,7 @@ window.addEventListener('keydown', event => {
   }
   if (event.code === 'F2' && !event.repeat) {
     event.preventDefault();
+    if (screen === 'versus') return;
     if (screen === 'opening') dismissOpening();
     toggleGuide();
     return;
@@ -1881,6 +1941,7 @@ window.addEventListener('blur', suspendFight);
 document.addEventListener('visibilitychange', () => {
   lastFrame = 0;
   if (document.hidden) suspendFight();
+  if (screen === 'versus') syncTracks();
 });
 view.action.addEventListener('click', activate);
 view.skipOpening.addEventListener('click', () => { unlockSound(); dismissOpening(); });
@@ -1941,27 +2002,23 @@ mysteryTile.append(emblem);
 mysteryTile.style.gridColumn = rosterPositions.get('secret').x + 1;
 mysteryTile.style.gridRow = rosterPositions.get('secret').y + 1;
 rosterView.tiles.append(mysteryTile);
-versusView.back.addEventListener('click', backToRoster);
-versusView.start.addEventListener('click', startVersusFight);
-for (const [index, card] of versusView.players.entries()) {
-  card.querySelector('.versus-guide').addEventListener('click', () => {
-    openGuide(0, false, versusMatch.selection[index]);
-  });
+for (const [index] of versusView.players.entries()) {
   for (const [slot, action] of versusCodeActions.entries()) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = index === 0 ? 'first' : 'second';
     const binding = attackButtons.find(move => move.id === action);
     const keys = keymap[index][action].map(keyboardKeyLabel).join(' / ');
-    const symbol = document.createElement('strong');
-    const hint = document.createElement('small');
-    hint.textContent = binding.padLabel + ' · ' + keys;
-    button.append(symbol, hint);
+    button.title = (index + 1) + 'P · ' + (slot + 1) + ' · ' + binding.padLabel + ' / ' + keys;
+    const symbol = document.createElement('span');
+    symbol.className = 'versus-symbol';
+    symbol.setAttribute('aria-hidden', 'true');
+    button.append(symbol);
     button.addEventListener('click', event => {
-      cycleVersusCode(index * 3 + slot);
+      cycleVersusCode(index, slot);
       if (event.detail) versusView.title.focus({ preventScroll: true });
     });
-    versusView.slots.append(button);
+    versusView.slots.children[index].append(button);
   }
 }
 fighterRoster.forEach((fighter, slot) => {
@@ -2026,7 +2083,6 @@ document.addEventListener('fullscreenchange', () => {
   view.fullscreen.setAttribute('aria-pressed', String(fullscreen));
   view.fullscreen.textContent = fullscreen ? 'Выйти из полноэкранного режима' : 'Во весь экран';
 });
-view.stage.style.setProperty('--floor-position', (100 * floor / arenaViewport.height) + '%');
 view.stage.style.setProperty('--playfield-anchor', (100 * (floor + arenaJumpHeadroom) / arenaCanvasHeight) + '%');
 populateGuide();
 renderArena(arenas[arenaSlot]);

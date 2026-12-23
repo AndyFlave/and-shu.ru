@@ -792,8 +792,7 @@ function drawHeldKatana(ctx, blade) {
   ctx.restore();
 }
 
-function drawFighter(ctx, fighter, mirror, staggerTime = null, handOnly = false) {
-  const view = fighterFrame(fighter, staggerTime);
+function drawFighter(ctx, fighter, mirror, staggerTime = null, handOnly = false, view = fighterFrame(fighter, staggerTime)) {
   if (!view) return;
   ctx.save();
   transformFighterFrame(ctx, view);
@@ -1388,8 +1387,39 @@ function drawCollisionBoxes(ctx, fighters, effects, viewportLeft = arenaBounds.l
   ctx.restore();
 }
 
+function shadowSupport(view) {
+  if (!view?.frame?.naturalWidth) return null;
+  const mask = spriteSilhouette(view.frame);
+  if (!mask) return null;
+  const body = { ...view, cos: Math.cos(view.angle), sin: Math.sin(view.angle) };
+  if (view.pose.startsWith('prone-') || view.pose === 'puddle-prone') return silhouetteRowBounds(body, mask.bounds);
+  let left = Infinity;
+  let right = -Infinity;
+  const threshold = mask.bounds.bottom - .10;
+  for (let index = mask.rows.length - 1; index >= 0; index--) {
+    const row = mask.rows[index];
+    if (row.bottom < threshold) break;
+    const area = silhouetteRowBounds(body, row);
+    left = Math.min(left, area.left);
+    right = Math.max(right, area.right);
+  }
+  return { left, right };
+}
+
+function drawContactShadow(ctx, fighter, view, shadowX, renderX, floor, distance) {
+  const support = distance < .025 && !fighter.throwFrame?.held ? shadowSupport(view) : null;
+  const center = support ? (support.left + support.right) / 2 + renderX - fighter.x : shadowX;
+  const radius = support ? Math.max(12, (support.right - support.left) / 2) + 7 : (46 + distance * 8) * fighterScale;
+  ctx.save();
+  ctx.globalAlpha *= 1 - distance * .60;
+  ellipse(ctx, '#1c100b28', center, floor + 2, radius * 1.17, 10 + distance * 3);
+  ellipse(ctx, '#1c100b50', center, floor + 2, radius, 7 + distance * 2);
+  ellipse(ctx, '#170c09a0', center, floor + 1, radius * .85, 4);
+  ctx.restore();
+}
+
 function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects, clock, snowing, finale = null, showCollisionBoxes = false,
-  viewportLeft = typeof cameraLeft === 'number' ? cameraLeft : arenaBounds.left, renderFraction = 1) {
+  viewportLeft = typeof cameraLeft === 'number' ? cameraLeft : arenaBounds.left, renderFraction = 1, contactShadows = false) {
   ctx.clearRect(0, -arenaJumpHeadroom, viewport.width, viewport.height + arenaJumpHeadroom);
   ctx.save();
   if (reducedMotion.matches) clock = 0;
@@ -1410,6 +1440,8 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     return;
   }
   const drawPositions = fighters.map(fighter => renderLocomotionX(fighter, renderFraction));
+  const frames = contactShadows ? fighters.map(fighter =>
+    fighterFrame(fighter, finale && fighter.index !== finale.winner ? finale.elapsed : null)) : null;
   for (const fighter of fighters) {
     if (fighter.strike?.wetAnchorAim) drawWetAnchorMark(ctx, fighter.strike.wetAnchorAim.origin);
     if (fighter.strike?.portalX !== undefined && !fighter.strike.landed) {
@@ -1426,10 +1458,13 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     const strike = fighter.strike;
     const reactingAtEdge = fighter.model.reactionPivots && (fighter.reaction || fighter.downed || fighter.reactionRise) &&
       (fighter.x - arenaBounds.left < 220 || arenaBounds.right - fighter.x < 220);
-    const reactionOffset = reactingAtEdge ? fighterFrame(fighter)?.reactionEdgeOffset ?? 0 : 0;
+    const reactionOffset = reactingAtEdge ? (frames ? frames[fighter.index] : fighterFrame(fighter))?.reactionEdgeOffset ?? 0 : 0;
     const shadowX = drawPositions[fighter.index] + (strike?.contactStep || strike?.contactStepFrom ? contactStepOffset(strike) : 0) + reactionOffset;
-    ellipse(ctx, '#10171091', shadowX, floor + 1, (52 - distance * 19) * fighterScale, 9 - distance * 3);
-    ellipse(ctx, '#0f100f5c', shadowX, floor + 2, (35 - distance * 14) * fighterScale, 6);
+    if (contactShadows) drawContactShadow(ctx, fighter, frames[fighter.index], shadowX, drawPositions[fighter.index], floor, distance);
+    else {
+      ellipse(ctx, '#10171091', shadowX, floor + 1, (52 - distance * 19) * fighterScale, 9 - distance * 3);
+      ellipse(ctx, '#0f100f5c', shadowX, floor + 2, (35 - distance * 14) * fighterScale, 6);
+    }
   }
   const mirror = fighters[0].model.id === fighters[1].model.id;
   const grabInProgress = fighters[0].strike?.move.grip && fighters[1].reaction?.kind === 'grabbed';
@@ -1443,7 +1478,7 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
         grab.elapsed / grab.style.time < .87) continue;
     ctx.save();
     ctx.translate(drawPositions[fighter.index] - fighter.x, renderFlightY(fighter, renderFraction) - fighter.y);
-    drawFighter(ctx, fighter, mirror, finale && fighter.index !== finale.winner ? finale.elapsed : null);
+    drawFighter(ctx, fighter, mirror, finale && fighter.index !== finale.winner ? finale.elapsed : null, false, frames?.[fighter.index]);
     if (mirror && fighter.hp) {
       ctx.fillStyle = fighter.index ? '#a1d9cf' : '#ebcb79';
       ctx.font = 'bold 12px monospace';
