@@ -17,6 +17,8 @@ const botPhysicsStep = balanceStep / 2;
 
 function botProjectedPose(fighter,time,followWalk,strike=fighter.strike) {
   const launches = fighter.takeoff>0 && time>=fighter.takeoff;
+  const clearsReaction = launches && fighter.model.reactionPivots && fighter.stun<=fighter.takeoff;
+  const reaction = clearsReaction ? null : fighter.reaction;
   const airborne = launches || !grounded(fighter);
   const vy = launches ? -fighter.model.jump : fighter.vy;
   const acceleration = launches ? jumpGravity : gravityFor(fighter);
@@ -26,8 +28,10 @@ function botProjectedPose(fighter,time,followWalk,strike=fighter.strike) {
   const airTime = launches ? time-fighter.takeoff : time;
   const air = Math.min(airTime,airLeft);
   const landed = airborne && airTime>=airLeft;
+  const sinceLanding = Math.max(0,airTime-air);
+  const tripLanded = landed && reaction?.kind==='trip';
   const y = landed ? floor : Math.min(floor,fighter.y+vy*air+acceleration*air*air/2);
-  const hurt = Math.max(0,fighter.downed-time);
+  const hurt = tripLanded ? Math.max(0,tripProneDuration-sinceLanding) : Math.max(0,fighter.downed-time);
   const walking = followWalk && fighter.walking && !strike && !airborne;
   const walkTime = walking ? Math.min(time,.28) : 0;
   const speed = fighter.model.speed * edSpeed(fighter) * kosyakSpeed(fighter) * potSpeed(fighter) * (rageActive(fighter)?fighter.rageMove.speedMultiplier:1);
@@ -44,13 +48,18 @@ function botProjectedPose(fighter,time,followWalk,strike=fighter.strike) {
   const shift = travel ? travel*(progress(strike.elapsed+time)-progress(strike.elapsed)) : 0;
   const expiry = strike && strike.move.startup+strike.move.active+strike.move.recovery;
   const elapsed = strike && strike.elapsed+time;
-  const reaction = fighter.reaction;
   const reactionAge = reaction && reaction.age+time;
+  const riseSince = tripLanded && !hurt ? sinceLanding-tripProneDuration : fighter.downed>0 && !hurt ? time-fighter.downed :
+    landed && reaction?.kind==='launch' && !reaction.releasePose ? sinceLanding : null;
+  const reactionRise = fighter.model.reactionPivots && riseSince!==null ? Math.max(0,reactionRiseDuration-riseSince) : clearsReaction ? 0 : Math.max(0,(fighter.reactionRise??0)-time);
+  const proneLanding = fighter.model.reactionPivots && tripLanded ? Math.max(0,proneLandingDuration-sinceLanding) : Math.max(0,(fighter.proneLanding??0)-time);
   const jumpLanded = landed && (fighter.jumping || launches);
   const airSpent = !launches && (fighter.airSpent || fighter.jumping && Boolean(strike));
   const landing = jumpLanded ? Math.max(0,jumpLandingTime({...fighter,strike,airSpent})-(airTime-air)) : Math.max(0,fighter.landing-time);
   const projected = {...fighter,x:clamp(fighter.x+walk+backstep+drift+airSpeed*air+shift,stageBounds.left,stageBounds.right),
     y,vy:landed?0:vy+acceleration*air,airX:landed?0:airSpeed,walking,downed:hurt,airTime:launches?air:fighter.airTime+air,
+    stun:Math.max(0,fighter.stun-time),proneLanding,reactionRise,
+    reactionRiseFace:riseSince!==null ? (reaction?.from ? -reaction.from : fighter.face) : fighter.reactionRiseFace,
     crouch:fighter.crouch&&!airborne,guard:fighter.guard&&!airborne,
     stride:fighter.stride+walkTime*(fighter.running?23:13)*walkDirection,
     landing,jumpLanding:landing>0 && (jumpLanded || fighter.jumpLanding),

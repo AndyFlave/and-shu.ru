@@ -64,6 +64,11 @@ registerFighter({
     'guard-high-enter': .49834, 'guard-high-impact': .49839, 'guard-low-enter': .50223, 'guard-low-impact': .50000
   },
   kickSupportShift: .36234,
+  reactionPivots: {
+    'reaction-light': .50, 'reaction-light-recover': .50, 'reaction-heavy': .54180, 'reaction-heavy-recover': .50,
+    'reaction-air-rise': .51, 'reaction-air-fall': .51, 'reaction-trip-drop': .48,
+    'reaction-getup-seated': .48, 'reaction-getup-kneel': .50, 'reaction-rise': .50
+  },
   grabbedPose: 'hiccup-ready',
   poseRotation: { drive: .22 },
   speed: 294, airSpeed: 412, jump: 1047, width: 23, height: 153, spark: '#ecc783', throwStyle: 'shoulder',

@@ -187,6 +187,7 @@ const fighterSprites = new Map(fighterRoster.map(fighter => [
       [...clip.frames, ...(clip.settle ?? [])].map(frame => frame.pose)),
     ...Object.keys(fighter.jumpPivots ?? {}),
     ...Object.keys(fighter.groundCombatPivots ?? {}),
+    ...Object.keys(fighter.reactionPivots ?? {}),
     ...(fighter.stanceTransitions ? [...fighter.stanceTransitions.crouch, fighter.stanceTransitions.turn].map(frame => frame.pose) : [])].map(pose => {
     const image = createFighterArtImage(fighter, pose);
     return [pose, image];
@@ -342,13 +343,15 @@ function stanceFrame(fighter) {
 }
 
 function renderLocomotionX(fighter, fraction) {
+  const reacting = fighter.model.reactionPivots && (fighter.reaction || fighter.downed || fighter.reactionRise);
   if (fraction === 1 || fighter.previousTickX === undefined ||
-      (!fighter.jumping && !locomotionFrame(fighter) && !(fighter.bodyPushed && canAnimateLocomotion(fighter)))) return fighter.x;
+      (!fighter.jumping && !reacting && !locomotionFrame(fighter) && !(fighter.bodyPushed && canAnimateLocomotion(fighter)))) return fighter.x;
   return fighter.previousTickX + (fighter.x - fighter.previousTickX) * fraction;
 }
 
 function renderFlightY(fighter, fraction) {
-  if (!fighter.jumping || fighter.previousTickY === undefined || fraction === 1) return fighter.y;
+  const launched = fighter.model.reactionPivots && fighter.reaction && !grounded(fighter);
+  if ((!fighter.jumping && !launched) || fighter.previousTickY === undefined || fraction === 1) return fighter.y;
   return fighter.previousTickY + (fighter.y - fighter.previousTickY) * fraction;
 }
 
@@ -416,6 +419,30 @@ function guardMotionPose(fighter) {
   return null;
 }
 
+function reactionMotionPose(fighter) {
+  const { model, reaction } = fighter;
+  if (!model.reactionPivots || !fighter.hp || fighter.throwFrame || fighter.wetRitual || kosyakInPuddle(fighter)) return null;
+  if (fighter.downed && grounded(fighter)) {
+    if (fighter.proneLanding > 0 || fighter.downed > proneRiseWindow) return null;
+    return fighter.downed > proneRiseWindow * .52 ? 'reaction-getup-seated' : 'reaction-getup-kneel';
+  }
+  if (!grounded(fighter)) {
+    if (!reaction || reaction.releasePose || reaction.kind === 'guard' || reaction.kind === 'grabbed') return null;
+    if (reaction.kind === 'trip') return reaction.age < .05 && fighter.vy < 0 ? 'reaction-heavy' : 'reaction-trip-drop';
+    return fighter.vy < 0 ? 'reaction-air-rise' : 'reaction-air-fall';
+  }
+  if (fighter.strike || fighter.guard || fighter.takeoff || fighter.anchorBind) return null;
+  if (fighter.walking || fighter.backstep || (fighter.crouch && !fighter.stun)) {
+    return reaction && reaction.kind !== 'guard' ? (fighter.crouch ? 'guard' : 'idle') : null;
+  }
+  if (fighter.reactionRise > 0) return 'reaction-rise';
+  if (!reaction || reaction.kind === 'guard' || reaction.kind === 'grabbed' || reaction.releasePose) return null;
+  const heavy = reaction.heavy || reaction.finisher;
+  if (reaction.age < (heavy ? .09 : .055)) return heavy ? 'reaction-heavy' : 'reaction-light';
+  if (fighter.stun || reaction.age < (heavy ? .205 : .145)) return heavy ? 'reaction-heavy-recover' : 'reaction-light-recover';
+  return fighter.crouch ? 'guard' : 'idle';
+}
+
 function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(fighter.model.id)) {
   if (fighter.wetRitual) return null;
   const { model, strike, reaction, throwFrame } = fighter;
@@ -423,7 +450,7 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
   const moving = fighter.walking && fighter.hp > 0;
   const fallen = grounded(fighter) && (fighter.downed || !fighter.hp);
   const proneRecoil = fighter.proneHitAt === undefined ? Infinity : combatTime - fighter.proneHitAt;
-  const floorPose = reaction?.prone && fighter.downed && reaction.age < .34
+  const floorPose = fighter.downed && fighter.proneLanding > 0 ? 'prone-compress' : reaction?.prone && fighter.downed && reaction.age < .34
     ? (reaction.age < .13 ? 'prone-compress' : 'prone-twist')
     : 'prone-rest';
   const movementPose = fighter.movementPose ?? 1;
@@ -448,6 +475,7 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
     (strike.move.pose === 'jab' || strike.move.pose === 'kick');
   const groundAttack = !special && groundAttackPose(fighter, contactPhase);
   const guardMotion = guardMotionPose(fighter);
+  const reactionMotion = reactionMotionPose(fighter);
   const transition = contactPhase && !headbutt && !delivery && !special && !airLimb && !groundAttack ? strikeTransition(fighter, contactPhase) : null;
   if (staggerTime !== null) pose = 'hit-back';
   else if (throwFrame) pose = sprites[throwFrame.pose]?.naturalWidth ? throwFrame.pose :
@@ -455,6 +483,7 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
   else if (kosyakInPuddle(fighter)) pose = 'puddle-prone';
   else if (fighter.drunk?.mishapUntil && fighter.drunk.mishapUntil > combatTime && strike) pose = 'hit-back';
   else if (!strike && !fighter.stun && !fallen && fighter.forgotUntil && fighter.forgotUntil > combatTime) pose = 'tea-reveal';
+  else if (fallen && reactionMotion) pose = reactionMotion;
   else if (fallen && proneRecoil < .18) pose = proneRecoil < .086 ? 'prone-compress' : 'prone-twist';
   else if (fallen && sprites[floorPose]?.naturalWidth) pose = floorPose;
   else if (headbutt) {
@@ -485,6 +514,8 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
     pose = grabbedPose && sprites[grabbedPose]?.naturalWidth ? grabbedPose : 'hit-back';
   } else if (fighter.hp && fighter.anchorBind && !fighter.downed && grounded(fighter)) {
     pose = fighter.anchorBind.pull > 0 ? 'hit-back' : 'idle';
+  } else if (reactionMotion) {
+    pose = reactionMotion;
   } else if (!fighter.hp || fighter.downed || (reaction?.kind !== 'guard' && reaction && !strike && !fighter.takeoff)) {
     pose = !fighter.hp || fighter.downed || !grounded(fighter) ? 'hit-air' : 'hit-back';
   }
@@ -501,13 +532,16 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
   const { width, height } = fighterSpriteSize(model, sprites.idle, frame);
   const step = moving && !walk ? Math.abs(stride) * 2 : 0;
   const released = pose === 'hit-air' && !fighter.downed && !grounded(fighter) ? reaction?.releasePose : null;
-  const recoiling = pose === 'hit-back' || pose === 'hit-air' || reaction?.kind === 'grabbed';
-  const onFloor = pose.startsWith('prone-') || pose === 'puddle-prone';
+  const reactionPivot = model.reactionPivots?.[pose];
+  const recoiling = pose === 'hit-back' || pose === 'hit-air' || reactionPivot !== undefined || reaction?.kind === 'grabbed';
+  const lying = pose.startsWith('prone-') || pose === 'puddle-prone';
+  const onFloor = lying || pose === 'reaction-getup-seated' || pose === 'reaction-getup-kneel';
   const face = throwFrame?.face ?? released?.face ??
-    (onFloor && reaction ? reaction.from : recoiling && reaction ? -reaction.from : strike?.face ?? fighter.face);
+    (lying && reaction ? reaction.from : pose === 'reaction-rise' ? fighter.reactionRiseFace ?? fighter.face :
+      recoiling && reaction ? -reaction.from : strike?.face ?? fighter.face);
   const swordPose = katana?.pose === pose;
   const guardStancePivot = guardMotion === pose ? model.stanceTransitions?.crouch.find(frame => frame.pose === pose)?.pivot : undefined;
-  const motionPivot = model.jumpPivots?.[pose] ?? model.groundCombatPivots?.[pose] ?? guardStancePivot;
+  const motionPivot = model.jumpPivots?.[pose] ?? model.groundCombatPivots?.[pose] ?? reactionPivot ?? guardStancePivot;
   let x = swordPose || walk || fighter.jumping || motionPivot !== undefined || groundAttack || canAnimateLocomotion(fighter) ? fighter.x : Math.round(fighter.x);
   let y = swordPose || fighter.jumping || motionPivot !== undefined ? fighter.y - step : Math.round(fighter.y - step);
   x += throwFrame?.offsetX ?? 0;
@@ -547,6 +581,13 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
   else if (pose === 'hit-back') {
     angle = (reaction?.finisher ? -.22 : -.055) * (reaction ? Math.max(0, 1 - reaction.age / reaction.length) : 1);
   }
+  else if (pose === 'reaction-trip-drop') {
+    angle = -.16 - .50 * easeGrapple((.19 - airTimeRemaining(fighter)) / .19);
+    const pivot = height * .50;
+    x -= Math.sin(angle) * pivot * face;
+    y += (Math.cos(angle) - 1) * pivot;
+  }
+  else if (reactionPivot !== undefined) angle = 0;
   else if (airLimb) {
     const lean = strike.move.pose === 'jab' ? .22 : .105;
     if (contactPhase === 'startup') {
@@ -597,6 +638,11 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
     view.y += floor + 3 - frameBottom(view);
   }
   if (prone) lowerProneFrame(view, prone);
+  if (pose === 'reaction-trip-drop') view.y += fighter.y + 2 - frameBottom(view);
+  if (model.reactionPivots && !throwFrame && (reactionPivot !== undefined || lying || released)) {
+    if (!grounded(fighter)) view.y -= Math.max(0, frameBottom(view) - floor - 2);
+    view.reactionEdgeOffset = keepReactionInArena(view);
+  }
   if (pose === 'low-grip-shaken') view.y += floor + 3 - frameBottom(view);
   if (fighter.jumping) keepJumpInFrame(view);
   return view;
@@ -1378,7 +1424,10 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     const height = floor - renderFlightY(fighter, renderFraction) - (fighter.throwFrame?.held ? fighter.throwFrame.offsetY ?? 0 : 0);
     const distance = clamp(height / 140, 0, 1);
     const strike = fighter.strike;
-    const shadowX = drawPositions[fighter.index] + (strike?.contactStep || strike?.contactStepFrom ? contactStepOffset(strike) : 0);
+    const reactingAtEdge = fighter.model.reactionPivots && (fighter.reaction || fighter.downed || fighter.reactionRise) &&
+      (fighter.x - arenaBounds.left < 220 || arenaBounds.right - fighter.x < 220);
+    const reactionOffset = reactingAtEdge ? fighterFrame(fighter)?.reactionEdgeOffset ?? 0 : 0;
+    const shadowX = drawPositions[fighter.index] + (strike?.contactStep || strike?.contactStepFrom ? contactStepOffset(strike) : 0) + reactionOffset;
     ellipse(ctx, '#10171091', shadowX, floor + 1, (52 - distance * 19) * fighterScale, 9 - distance * 3);
     ellipse(ctx, '#0f100f5c', shadowX, floor + 2, (35 - distance * 14) * fighterScale, 6);
   }

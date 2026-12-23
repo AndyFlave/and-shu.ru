@@ -206,6 +206,10 @@ export type GroundCombatPose = 'jab-windup' | 'jab-extend' | 'jab-retract' | 'ja
   | 'kick-shift' | 'kick-chamber' | 'kick-retract' | 'kick-settle'
   | 'guard-high-enter' | 'guard-high-impact' | 'guard-low-enter' | 'guard-low-impact'
 
+export type ReactionPose = 'reaction-light' | 'reaction-light-recover' | 'reaction-heavy' | 'reaction-heavy-recover'
+  | 'reaction-air-rise' | 'reaction-air-fall' | 'reaction-trip-drop'
+  | 'reaction-getup-seated' | 'reaction-getup-kneel' | 'reaction-rise'
+
 export interface FighterDefinition {
   readonly id: string
   readonly name: string
@@ -237,6 +241,7 @@ export interface FighterDefinition {
   readonly groundCombatPivots?: Readonly<Record<GroundCombatPose, number>>
   /** Travel of the planted boot during the high kick, relative to idle sprite width. */
   readonly kickSupportShift?: number
+  readonly reactionPivots?: Readonly<Record<ReactionPose, number>>
   readonly specialPoses?: readonly SignaturePose[]
   readonly grabbedPose?: SignaturePose
   readonly poseRotation?: Readonly<Partial<Record<MovePose, number>>>

@@ -19,6 +19,7 @@
   <script defer src="fighters/potekha.js"></script>
   <script defer src="image-loader.js"></script>
   <script defer src="graphics.js"></script>
+  <script defer src="silhouette-data.js"></script>
   <script defer src="silhouette.js"></script>
   <script defer src="finishers-extra.js"></script>
   <script defer src="finishers.js"></script>
@@ -29,6 +30,7 @@
   <script defer src="combat.js"></script>
   <script defer src="combat-clock.js"></script>
   <script defer src="arena-camera.js"></script>
+  <script defer src="selection.js"></script>
   <script defer src="game.js"></script>
 </head>
 <body>
@@ -73,34 +75,64 @@
       </div>
       <section class="roster" id="roster" aria-labelledby="roster-title" hidden>
         <header class="roster-head">
-          <h2 id="roster-title">Выберите бойцов</h2>
+          <h2 id="roster-title" tabindex="-1">Выберите бойцов</h2>
           <button type="button" class="secondary" id="roster-back"><span aria-hidden="true">←</span> Назад</button>
         </header>
         <div class="roster-body">
-          <article class="roster-player first" data-player="0">
-            <div class="roster-portrait"><img alt="" draggable="false"><span>1P</span></div>
-            <div class="roster-details"><h3></h3><p class="roster-lore"></p><p class="roster-special"></p></div>
-            <button type="button" class="secondary roster-variant" hidden></button>
-            <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор первого игрока">Готов</button>
-            <p class="roster-key"><kbd>Крестовина / WASD</kbd> выбор <kbd class="xbox-key" data-button="A">A</kbd> готов</p>
-          </article>
-          <div class="roster-center">
-            <div id="roster-tiles" class="roster-tiles" role="group" aria-label="Портреты бойцов"></div>
+          <div id="roster-tiles" class="roster-tiles" role="group" aria-label="Портреты бойцов"></div>
+          <div class="roster-confirmations">
+            <div class="roster-player first" data-player="0">
+              <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор первого игрока">1P · Готов</button>
+              <p class="roster-key"><kbd>WASD</kbd> выбор <kbd>J / A</kbd> готов <kbd>K / B</kbd> отмена</p>
+              <button type="button" class="secondary roster-variant" hidden></button>
+            </div>
+            <div class="roster-player second" data-player="1">
+              <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор второго игрока">2P · Готов</button>
+              <p class="roster-key"><kbd>Стрелки</kbd> выбор <kbd>Num 1 / A</kbd> готов <kbd>Num 2 / B</kbd> отмена</p>
+              <button type="button" class="secondary roster-variant" hidden></button>
+            </div>
+          </div>
+          <div class="roster-actions">
             <button type="button" class="secondary" id="roster-arena" aria-describedby="roster-arena-hint">
               <span>Арена</span> <strong id="roster-arena-name" aria-live="polite"></strong>
             </button>
-            <button type="button" class="primary" id="roster-fight" disabled>Начать бой</button>
-            <p class="roster-key"><span id="roster-arena-hint"><kbd>LB</kbd> <kbd>RB</kbd> арена</span> <kbd>B</kbd> отмена <kbd>Menu</kbd> бой</p>
+            <button type="button" class="primary" id="roster-fight" disabled>Далее</button>
           </div>
-          <article class="roster-player second" data-player="1">
-            <div class="roster-portrait"><img alt="" draggable="false"><span>2P</span></div>
-            <div class="roster-details"><h3></h3><p class="roster-lore"></p><p class="roster-special"></p></div>
-            <button type="button" class="secondary roster-variant" hidden></button>
-            <button type="button" class="secondary roster-ready" aria-label="Подтвердить выбор второго игрока">Готов</button>
-            <p class="roster-key"><kbd>Крестовина / стрелки</kbd> выбор <kbd class="xbox-key" data-button="A">A</kbd> готов</p>
-          </article>
+          <p class="roster-key"><span id="roster-arena-hint"><kbd>LB</kbd> <kbd>RB</kbd> арена</span> <kbd>Menu / Enter</kbd> далее</p>
         </div>
         <p id="roster-status" class="roster-status" role="status"></p>
+      </section>
+      <section class="versus" id="versus" aria-labelledby="versus-title" hidden>
+        <header class="versus-head">
+          <button type="button" class="secondary" id="versus-back">← Назад <kbd>Esc / LB</kbd></button>
+          <div><h2 id="versus-title" tabindex="-1">Перед боем</h2><p id="versus-arena"></p></div>
+        </header>
+        <div class="versus-pair">
+          <article class="versus-player first" data-versus-player="0">
+            <div class="versus-portrait"><img alt="" draggable="false"><span>1P</span></div>
+            <h3></h3><p class="versus-variant" hidden></p>
+            <p class="versus-lore"></p><blockquote></blockquote>
+            <button type="button" class="secondary versus-guide">Приёмы</button>
+          </article>
+          <strong class="versus-mark" aria-hidden="true">VS</strong>
+          <article class="versus-player second" data-versus-player="1">
+            <div class="versus-portrait"><img alt="" draggable="false"><span>2P</span></div>
+            <h3></h3><p class="versus-variant" hidden></p>
+            <p class="versus-lore"></p><blockquote></blockquote>
+            <button type="button" class="secondary versus-guide">Приёмы</button>
+          </article>
+        </div>
+        <div class="versus-code">
+          <h3>Секретный код</h3>
+          <div id="versus-code-slots" class="versus-code-slots" role="group" aria-label="Шесть символов секретного кода"></div>
+          <p id="versus-code-status" role="status"></p>
+        </div>
+        <div class="versus-launch">
+          <progress id="versus-progress" aria-label="Подготовка бойцов и арены"></progress>
+          <p id="versus-status" role="status"></p>
+          <button type="button" class="primary" id="versus-start" disabled>Начать бой</button>
+          <p class="roster-key"><kbd>Enter / Menu</kbd> бой · <kbd>F2 / View</kbd> приёмы</p>
+        </div>
       </section>
       <div class="finish-prompt" id="finish-prompt" hidden>
         <strong id="finish-title" role="status"></strong>
@@ -156,6 +188,7 @@
         <button class="secondary" type="button" data-seconds="180" aria-pressed="false">3 мин</button>
         <button class="secondary" type="button" data-seconds="" aria-pressed="false">Без таймера</button>
       </div>
+      <p class="settings-status" id="round-code-status" hidden>Таймер текущего матча отключён секретным кодом. Выбранное время применяется при новом выборе бойцов.</p>
       <button class="secondary" id="infinite-health" type="button" aria-pressed="false">Бесконечное HP у обоих <span>выкл</span></button>
     </section>
     <section class="round-settings" aria-labelledby="combat-debug-title">

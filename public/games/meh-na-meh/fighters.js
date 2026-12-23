@@ -181,5 +181,9 @@ function registerFighter(fighter) {
   if (fighter.kickSupportShift !== undefined && (!Number.isFinite(fighter.kickSupportShift) || fighter.kickSupportShift < 0)) {
     throw new RangeError('Invalid kick support shift for fighter: ' + fighter.id);
   }
+  if (fighter.reactionPivots && Object.values(fighter.reactionPivots).some(pivot =>
+    !Number.isFinite(pivot) || pivot < 0 || pivot > 1)) {
+    throw new RangeError('Invalid reaction pivots for fighter: ' + fighter.id);
+  }
   fighterRoster.push(fighter);
 }

@@ -8,6 +8,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 
 function createLoader() {
   const requests = []
+  const revoked = []
+  let objectUrlNumber = 0
   const context = createContext({
     Image: class {
       src = ''
@@ -16,12 +18,18 @@ function createLoader() {
       }
       removeAttribute() { this.src = '' }
     },
+    URL: {
+      createObjectURL: () => 'blob:test-' + ++objectUrlNumber,
+      revokeObjectURL: url => revoked.push(url),
+    },
   })
   runInContext(source, context)
   return {
     requests,
+    revoked,
     create: runInContext('createGameImage', context),
     load: runInContext('loadGameImage', context),
+    loadPacked: runInContext('queueGameImage', context),
     release: runInContext('releaseGameImage', context),
   }
 }
@@ -44,6 +52,28 @@ test('only requested art loads, with a bounded queue and shared in-flight reques
   await Promise.all(loading)
   assert.equal(load(images[0]), loading[0])
   assert.equal(images[9].src, '')
+})
+
+test('packed images share the regular decode queue and revoke object URLs when released or invalid', async () => {
+  const { requests, revoked, create, load, loadPacked, release } = createLoader()
+  const image = create('assets/fighter.webp')
+  const packed = loadPacked(image, {})
+  assert.equal(load(image),packed)
+  assert.equal(requests[0].path,'blob:test-1')
+  requests[0].resolve()
+  await packed
+  release(image)
+  assert.deepEqual(revoked,['blob:test-1'])
+  const retry=loadPacked(image,{})
+  requests[1].reject(new Error('Invalid pack image'))
+  await flush()
+  assert.equal(requests[2].path,'assets/fighter.webp')
+  assert.deepEqual(revoked,['blob:test-1','blob:test-2'])
+  requests[2].reject(new Error('Network failed'))
+  await flush()
+  assert.equal(requests[3].path,'assets/fighter.webp')
+  requests[3].resolve()
+  await retry
 })
 
 test('refused image streams retry once and an exhausted request can be retried later', async () => {

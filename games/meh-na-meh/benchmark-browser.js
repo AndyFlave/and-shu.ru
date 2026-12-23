@@ -48,7 +48,8 @@ async page => {
       };
       const resources = {};
       for (const entry of performance.getEntriesByType('resource')) {
-        const type = new URL(entry.name).pathname.split('.').at(-1);
+        const address = new URL(entry.name);
+        const type = address.protocol === 'blob:' ? 'blob' : address.pathname.split('.').at(-1);
         const stats = resources[type] ??= { requests: 0, transferredBytes: 0, encodedBytes: 0 };
         stats.requests++;
         stats.transferredBytes += entry.transferSize;
@@ -218,6 +219,7 @@ async page => {
     }
     const start = Date.now();
     await page.locator('#roster-fight').click();
+    await page.locator('#versus-start').click({ timeout: 90000 });
     await page.waitForFunction(() => screen === 'intro' || screen === 'fight');
     const loadMs = Date.now() - start;
     await page.waitForFunction(() => screen === 'fight');

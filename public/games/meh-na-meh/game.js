@@ -4,6 +4,7 @@ const canvas = document.querySelector('#arena');
 const context = canvas.getContext('2d');
 const baseArenaWidth = arenaViewport.width;
 const cameraMargin = 105;
+const cameraSeparationPadding = 16;
 const arenaBounds = { left: 0, right: baseArenaWidth };
 const stageBounds = { left: cameraMargin, right: baseArenaWidth - cameraMargin };
 let cameraLeft = arenaBounds.left;
@@ -15,7 +16,6 @@ const roundTarget = 2;
 const defaultMaxHealth = 125;
 const openingDuration = 3.25;
 const finishWindow = 5.5;
-const rosterColumns = Math.ceil(Math.sqrt(fighterRoster.length));
 const musicExtension = document.createElement('audio').canPlayType('audio/flac') ? '.flac' : '.wav';
 const soundtrack = name => 'assets/' + name + musicExtension;
 const arenas = [
@@ -81,9 +81,15 @@ const finishView = {
   alternatives: element('finish-alternatives')
 };
 const rosterView = {
-  panel: element('roster'), tiles: element('roster-tiles'), players: [...document.querySelectorAll('.roster-player')],
+  panel: element('roster'), title: element('roster-title'), tiles: element('roster-tiles'), players: [...document.querySelectorAll('.roster-player')],
   arena: element('roster-arena'), arenaName: element('roster-arena-name'),
   fight: element('roster-fight'), back: element('roster-back'), change: element('change-fighters'), status: element('roster-status')
+};
+const versusView = {
+  panel: element('versus'), title: element('versus-title'), players: [...document.querySelectorAll('[data-versus-player]')],
+  back: element('versus-back'), start: element('versus-start'), arena: element('versus-arena'),
+  slots: element('versus-code-slots'), codeStatus: element('versus-code-status'),
+  progress: element('versus-progress'), status: element('versus-status')
 };
 const guidePreferenceKey = 'meh-na-meh.guide';
 const guide = {
@@ -98,13 +104,16 @@ const settings = {
   dialog: element('settings-dialog'), open: element('open-settings'), close: element('close-settings'),
   mainMenu: element('main-menu'), status: element('display-status'), shortcut: element('open-settings').querySelector('kbd'),
   controls: element('open-controls'),
-  roundTimes: [...document.querySelectorAll('.round-durations button')], infiniteHealth: element('infinite-health')
+  roundTimes: [...document.querySelectorAll('.round-durations button')], infiniteHealth: element('infinite-health'),
+  roundCodeStatus: element('round-code-status')
 };
 const settingsOptions = [...settings.dialog.querySelectorAll('button')];
 const roundTimeOptions = new Map(settings.roundTimes.map(button =>
   [button, button.dataset.seconds === '' ? null : Number(button.dataset.seconds)]));
 const roundRulesKey = 'meh-na-meh.round-rules';
 let roundRules = readRoundRules();
+let matchWithoutTimer = false;
+const effectiveRoundRules = () => matchWithoutTimer ? { ...roundRules, seconds: null } : roundRules;
 const mainMenuTitle = [...view.title.childNodes];
 const guideCategories = ['Особые', '2 удара', '3–4 удара', '5 ударов', 'Управление'];
 const controlsSection = guideCategories.length - 1;
@@ -153,10 +162,13 @@ let rosterVariants = [...lineupVariants];
 let rosterReady = [false, false];
 let rosterFocus = 0;
 let rosterPreparation = null;
+let versusMatch = null;
+const selectionScreen = () => screen === 'roster' || screen === 'versus';
+const fighterArtPreparations = new Map();
 let revived = [false, false];
 let wins = [0, 0];
 let roundNumber = 1;
-let remaining = roundRules.seconds ?? Infinity;
+let remaining = effectiveRoundRules().seconds ?? Infinity;
 let countdown = 0;
 let roundResult = null;
 let finale = null;
@@ -166,6 +178,7 @@ let hitStop = 0;
 let lineTime = 0;
 let combatTime = 0;
 let lastFrame = 0;
+let lastVersusProgress = 0;
 const combatClock = createCombatClock(combatStepRate);
 let pendingFightInputs = null;
 let lastHud = '';
@@ -194,7 +207,7 @@ function configureArenaBounds() {
 
 function configureViewportSeparation() {
   if (arenaBounds.right - arenaBounds.left > renderViewport.width) {
-    stageBounds.maxSeparation = Math.min(stageBounds.right - stageBounds.left, renderViewport.width - 2 * cameraMargin);
+    stageBounds.maxSeparation = Math.min(stageBounds.right - stageBounds.left, renderViewport.width - 2 * cameraMargin - cameraSeparationPadding);
   }
   else delete stageBounds.maxSeparation;
 }
@@ -202,14 +215,33 @@ function configureViewportSeparation() {
 function updateArenaCamera(dt, renderFraction = 1) {
   const worldWidth = arenaBounds.right - arenaBounds.left;
   const showingBattle = arenaScreens.has(screen);
-  const arena = arenas[screen === 'roster' ? rosterArena : arenaSlot];
+  const arena = arenas[selectionScreen() ? rosterArena : arenaSlot];
   if (!showingBattle) cameraLeft = (baseArenaWidth - renderViewport.width) / 2;
   else if (finale?.executing && (screen === 'fatality' || screen === 'match')) {
     finale.center = clamp(finale.center ?? cameraLeft + renderViewport.width / 2,
       arenaBounds.left + renderViewport.width / 2, arenaBounds.right - renderViewport.width / 2);
     cameraLeft = finale.center - renderViewport.width / 2;
   } else {
-    const cameraActors = fighters.map(fighter => ({ x: renderLocomotionX(fighter, renderFraction) }));
+    const framingReaction = worldWidth > renderViewport.width &&
+      fighters.some(fighter => fighter.reaction || fighter.downed || fighter.throwFrame || !fighter.hp);
+    const cameraActors = fighters.map(fighter => {
+      const x = renderLocomotionX(fighter, renderFraction);
+      if (!framingReaction || fighter.wetRitual) return { x };
+      const frame = fighterFrame(fighter);
+      if (!frame) return { x };
+      const mask = spriteSilhouette(frame.frame);
+      const body = { ...frame, x: frame.x + x - fighter.x, cos: Math.cos(frame.angle), sin: Math.sin(frame.angle) };
+      const bounds = silhouetteRowBounds(body, mask?.bounds ?? { left: 0, right: 1, top: 0, bottom: 1 });
+      if (!frame.angle || !mask) return { x, left: bounds.left, right: bounds.right };
+      let left = Infinity;
+      let right = -Infinity;
+      for (const row of mask.rows) {
+        const area = silhouetteRowBounds(body, row);
+        left = Math.min(left, area.left);
+        right = Math.max(right, area.right);
+      }
+      return { x, left, right };
+    });
     cameraLeft = followArenaCamera(arenaBounds, renderViewport.width, cameraActors, cameraLeft, dt, cameraMargin);
   }
   if (!arena.backgroundAspect) return;
@@ -231,7 +263,7 @@ function constrainFighterDistance(previous) {
 function resizePresentation({ width, height }) {
   if (!width || !height) return;
   stageSize = { width, height };
-  const requiredWidth = fighters?.length === 2 ? Math.abs(fighters[0].x - fighters[1].x) + 2 * cameraMargin : 0;
+  const requiredWidth = fighters?.length === 2 ? Math.abs(fighters[0].x - fighters[1].x) + 2 * cameraMargin + cameraSeparationPadding : 0;
   const previousWidth = renderViewport.width;
   const { displayWidth, displayHeight, renderWidth, renderHeight, viewWidth } =
     fitArenaPresentation(width, height, window.devicePixelRatio || 1, requiredWidth);
@@ -264,6 +296,7 @@ function resetArena() {
       invulnerable: roundRules.invulnerable,
       vy: 0, airX: 0, airTime: 0, airSpent: false, roll: 0, jumpUntil: 0, jumpDirection: 0,
       takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
+      proneLanding: 0, reactionRise: 0, reactionRiseFace: index ? -1 : 1,
       knock: 0, stun: 0, flash: 0, stride: 0,
       walkDirection: 0, walkClip: null, walkDistance: null, walkTransition: null, walkFacing: index ? -1 : 1,
       stanceFacing: index ? -1 : 1, stanceCrouch: 0, stanceTurn: 0, guardMotion: null,
@@ -280,7 +313,7 @@ function resetArena() {
   effects = [];
   activeThrow = null;
   combatTime = 0;
-  remaining = roundRules.seconds ?? Infinity;
+  remaining = effectiveRoundRules().seconds ?? Infinity;
   hitStop = 0;
   fightCue = 0;
   lineTime = 0;
@@ -382,7 +415,7 @@ function showLines(entries, duration) {
 
 function startRound() {
   resetArena();
-  battleTelemetry.beginRound(roundNumber, fighters, roundRules, true, arenaViewport.width);
+  battleTelemetry.beginRound(roundNumber, fighters, effectiveRoundRules(), true, arenaViewport.width);
   finale = null;
   finishView.panel.hidden = true;
   roundResult = null;
@@ -659,12 +692,16 @@ function dismissOpening() {
 
 function returnToMainMenu() {
   rosterPreparation = null;
-  releaseUnusedFighterArt();
+  if (versusMatch) releaseGameImage(versusMatch.background);
+  versusMatch = null;
+  matchWithoutTimer = false;
+  releaseUnusedFighterArt([]);
   settings.dialog.close();
   stopCombatRecording();
   clearGameKeys();
   dismissOpening();
   screen = 'menu';
+  if (arenaTrack.getAttribute('src') !== arenas[arenaSlot].music) arenaTrack.src = arenas[arenaSlot].music;
   paused = false;
   finale = null;
   roundResult = null;
@@ -680,7 +717,7 @@ function returnToMainMenu() {
 }
 
 function syncTracks() {
-  for (const [track, playing] of [[selectionTrack, screen === 'roster'], [arenaTrack, arenaScreens.has(screen)]]) {
+  for (const [track, playing] of [[selectionTrack, selectionScreen()], [arenaTrack, arenaScreens.has(screen)]]) {
     if (!playing || muted) track.pause();
     else if (track.paused) track.play().then(() => {
       needsSoundGesture = false;
@@ -703,8 +740,9 @@ function updateArenaVolume(dt) {
 
 function showRoster(open) {
   rosterView.panel.hidden = !open;
-  view.stage.classList.toggle('selecting', open);
-  renderArena(arenas[open ? rosterArena : arenaSlot]);
+  versusView.panel.hidden = screen !== 'versus';
+  view.stage.classList.toggle('selecting', selectionScreen());
+  renderArena(arenas[selectionScreen() ? rosterArena : arenaSlot]);
   syncTracks();
 }
 
@@ -728,6 +766,7 @@ function stepArena(direction) {
 
 function openRoster() {
   rosterPreparation = null;
+  versusMatch = null;
   rosterReturn = screen;
   screen = 'roster';
   rosterArena = arenaSlot;
@@ -735,36 +774,72 @@ function openRoster() {
   rosterVariants = [...lineupVariants];
   rosterReady = [false, false];
   rosterFocus = 0;
+  prepareConfirmedRoster();
   view.veil.hidden = true;
   showRoster(true);
   renderRoster();
+  rosterView.title.focus({ preventScroll: true });
 }
 
 function leaveRoster() {
   rosterPreparation = null;
-  releaseUnusedFighterArt();
+  versusMatch = null;
+  releaseUnusedFighterArt(rosterReturn === 'menu' ? [] : lineup);
   screen = rosterReturn;
+  if (arenaTrack.getAttribute('src') !== arenas[arenaSlot].music) arenaTrack.src = arenas[arenaSlot].music;
   showRoster(false);
   view.veil.hidden = false;
   view.action.focus();
 }
 
-async function prepareMatchArt(selection, arena) {
-  const ids = [...new Set(selection.map(slot => fighterRoster[slot].id))];
-  const poses = new Set(ids.flatMap(id => [...Object.values(fighterSprites.get(id)), ...Object.values(fighterCollisionSprites.get(id))]));
-  const fightersArt = ids.flatMap(id => [...fighterArtImages.get(id).values()]);
-  const background = createGameImage('assets/' + (arena.background ?? arena.id + '.webp'));
-  const images = new Set([...fightersArt, background]);
-  await Promise.all([...images].map(loadGameImage));
-  if (rosterPreparation === selection) {
-    for (const pose of poses) spriteSilhouette(pose);
-  }
+function prepareFighterArt(slot) {
+  const id = fighterRoster[slot].id;
+  const existing = fighterArtPreparations.get(id);
+  if (existing) return existing.promise;
+  const images = [...fighterArtImages.get(id).values()];
+  const poses = new Set([...Object.values(fighterSprites.get(id)), ...Object.values(fighterCollisionSprites.get(id))]);
+  const controller = new AbortController();
+  const preparation = { controller };
+  fighterArtPreparations.set(id, preparation);
+  preparation.promise = (async () => {
+    let packed = null;
+    if (images.some(image => !readyGameImages.has(image))) {
+      try {
+        packed = await loadFighterArtPack(id, controller.signal);
+      } catch {
+        // Individual images are still available if the pack request fails.
+      }
+    }
+    if (controller.signal.aborted) return;
+    await Promise.all(images.map(async image => {
+      await queueGameImage(image, packed?.get(gameImageSources.get(image)));
+      if (poses.has(image)) await prepareSpriteSilhouette(image);
+    }));
+  })().finally(() => {
+    if (fighterArtPreparations.get(id) === preparation) fighterArtPreparations.delete(id);
+  });
+  return preparation.promise;
+}
+
+function prepareConfirmedRoster() {
+  const confirmed = rosterCursor.filter((slot, index) => rosterReady[index]);
+  releaseUnusedFighterArt(rosterReturn === 'menu' ? confirmed : [...lineup, ...confirmed]);
+  for (const slot of new Set(confirmed)) prepareFighterArt(slot).catch(() => {});
+}
+
+async function prepareMatchArt(selection, arena, background = createGameImage('assets/' + (arena.background ?? arena.id + '.webp'))) {
+  await Promise.all([...new Set(selection)].map(prepareFighterArt).concat(loadGameImage(background)));
 }
 
 function releaseUnusedFighterArt(selection = lineup) {
   const keep = new Set([...selection, ...(rosterPreparation ?? [])].map(slot => fighterRoster[slot].id));
   for (const [id, images] of fighterArtImages) {
     if (keep.has(id)) continue;
+    const preparation = fighterArtPreparations.get(id);
+    if (preparation) {
+      preparation.controller.abort();
+      fighterArtPreparations.delete(id);
+    }
     const idle = fighterSprites.get(id).idle;
     for (const image of images.values()) {
       if (image !== idle) releaseGameImage(image);
@@ -772,49 +847,147 @@ function releaseUnusedFighterArt(selection = lineup) {
   }
 }
 
-async function fightWithSelection() {
-  if (!rosterReady.every(Boolean) || rosterPreparation) return;
+function fightWithSelection() {
+  if (screen !== 'roster' || !rosterReady.every(Boolean) || rosterPreparation) return;
   const selection = [...rosterCursor];
-  const variants = [...rosterVariants];
-  const selectedArena = rosterArena;
-  rosterPreparation = selection;
-  if (rosterReturn === 'menu') releaseUnusedFighterArt(selection);
-  renderRoster();
+  const arena = arenas[rosterArena];
+  const background = createGameImage('assets/' + (arena.background ?? arena.id + '.webp'));
+  const images = [...new Set(selection)].flatMap(slot => [...fighterArtImages.get(fighterRoster[slot].id).values()]);
+  versusMatch = {
+    selection, variants: [...rosterVariants], arena: rosterArena, background,
+    images: [...new Set([...images, background])], code: Array(6).fill(0), phase: 'loading'
+  };
+  screen = 'versus';
+  showRoster(false);
+  renderVersus();
+  versusView.title.focus({ preventScroll: true });
+  prepareVersus(versusMatch);
+}
+
+async function prepareVersus(match) {
+  rosterPreparation = match.selection;
+  match.phase = 'loading';
+  renderVersusProgress();
+  const arena = arenas[match.arena];
+  if (arenaTrack.getAttribute('src') !== arena.music) {
+    arenaTrack.src = arena.music;
+    arenaTrack.volume = 0;
+  }
+  arenaTrack.preload = 'auto';
   try {
-    await prepareMatchArt(selection, arenas[selectedArena]);
-  } catch (error) {
-    if (rosterPreparation !== selection) return;
-    rosterPreparation = null;
-    releaseUnusedFighterArt();
-    renderRoster();
-    rosterView.status.textContent = 'Не удалось загрузить ' + error.message + '. Повторите запуск боя.';
+    await prepareMatchArt(match.selection, arena, match.background);
+    match.phase = 'ready';
+  } catch {
+    match.phase = 'error';
+  }
+  if (versusMatch !== match || screen !== 'versus') return;
+  rosterPreparation = null;
+  renderVersusProgress();
+}
+
+function backToRoster() {
+  if (screen !== 'versus') return;
+  rosterPreparation = null;
+  if (versusMatch) releaseGameImage(versusMatch.background);
+  versusMatch = null;
+  screen = 'roster';
+  showRoster(true);
+  renderRoster();
+  rosterView.fight.focus({ preventScroll: true });
+}
+
+function startVersusFight() {
+  const match = versusMatch;
+  if (screen !== 'versus' || !match || match.phase === 'loading') return;
+  if (match.phase === 'error') {
+    prepareVersus(match);
     return;
   }
-  if (rosterPreparation !== selection || screen !== 'roster') return;
+  lineup = match.selection;
+  lineupVariants = match.variants;
+  arenaSlot = match.arena;
+  matchWithoutTimer = Boolean(versusCodeRule(match.code)?.withoutTimer);
   rosterPreparation = null;
-  lineup = selection;
+  versusMatch = null;
   releaseUnusedFighterArt();
-  lineupVariants = variants;
-  arenaSlot = selectedArena;
+  clearGameKeys();
   startMatch();
   showRoster(false);
-  rosterView.fight.blur();
+  versusView.start.blur();
+}
+
+function renderVersus() {
+  const match = versusMatch;
+  versusView.arena.textContent = arenas[match.arena].name;
+  for (const [index, card] of versusView.players.entries()) {
+    const fighter = fighterRoster[match.selection[index]];
+    card.querySelector('img').src = portraitPath(fighter);
+    card.querySelector('h3').textContent = fighter.name;
+    card.querySelector('.versus-lore').textContent = fighter.lore;
+    card.querySelector('blockquote').textContent = '«' + fighter.line + '»';
+    const variant = card.querySelector('.versus-variant');
+    variant.hidden = !fighter.drunkVariants;
+    variant.textContent = fighter.drunkVariants?.[match.variants[index]]?.name ?? '';
+  }
+  renderVersusCode();
+  renderVersusProgress();
+}
+
+function renderVersusCode() {
+  const { code } = versusMatch;
+  for (const [index, button] of [...versusView.slots.children].entries()) {
+    button.querySelector('strong').textContent = versusCodeSymbols[code[index]];
+    button.setAttribute('aria-label', 'Игрок ' + (Math.floor(index / 3) + 1) + ', символ ' + (index % 3 + 1) + ', значение ' + code[index]);
+  }
+  const rule = versusCodeRule(code);
+  versusView.codeStatus.textContent = rule ? 'Код принят · ' + rule.name : code.some(Boolean) ? 'Комбинация не активна' : 'Меняйте символы кнопками X / A / B или щелчком';
+}
+
+function cycleVersusCode(index) {
+  if (screen !== 'versus' || !versusMatch) return;
+  const code = versusMatch.code;
+  code[index] = (code[index] + 1) % versusCodeSymbols.length;
+  renderVersusCode();
+  playSound('pick');
+}
+
+function renderVersusProgress() {
+  if (!versusMatch) return;
+  const { images, phase } = versusMatch;
+  const loaded = images.filter(image => readyGameImages.has(image)).length;
+  versusView.progress.max = images.length;
+  versusView.progress.value = loaded;
+  const message = phase === 'ready' ? 'Бойцы и арена готовы' : phase === 'error' ?
+    'Не удалось подготовить ресурсы. Повторите загрузку.' : 'Подготовка ресурсов · ' + loaded + ' / ' + images.length;
+  if (versusView.status.textContent !== message) versusView.status.textContent = message;
+  versusView.start.disabled = phase === 'loading';
+  versusView.start.textContent = phase === 'error' ? 'Повторить загрузку' : 'Начать бой';
+}
+
+function updateVersus(pads) {
+  if (tappedKeys.has('Escape') || pads.some(pad => pad.tap(xbox.lb))) {
+    backToRoster();
+    return;
+  }
+  for (const [index, pad] of pads.entries()) {
+    for (const [slot, action] of versusCodeActions.entries()) {
+      if (has(tappedKeys, keymap[index][action]) || pad.tap(attackButtons.find(button => button.id === action).pad)) {
+        cycleVersusCode(index * 3 + slot);
+      }
+    }
+  }
+  if (tappedKeys.has('Enter') || pads.some(pad => pad.tap(xbox.menu))) startVersusFight();
 }
 
 function renderRoster() {
   for (const [index, card] of rosterView.players.entries()) {
     const fighter = fighterRoster[rosterCursor[index]];
-    const portrait = card.querySelector('img');
-    const source = portraitPath(fighter);
-    if (portrait.getAttribute('src') !== source) portrait.src = source;
-    card.querySelector('h3').textContent = fighter.name;
-    card.querySelector('.roster-lore').textContent = fighter.lore;
-    card.querySelector('.roster-special').textContent = fighter.specialName;
     card.dataset.focused = rosterFocus === index;
     const button = card.querySelector('.roster-ready');
     button.setAttribute('aria-pressed', String(rosterReady[index]));
+    button.setAttribute('aria-label', (index + 1) + 'P · ' + fighter.name + ' · ' + (rosterReady[index] ? 'Отменить выбор' : 'Подтвердить выбор'));
     button.disabled = Boolean(rosterPreparation);
-    button.textContent = rosterReady[index] ? 'Выбран' : 'Готов';
+    button.textContent = (index + 1) + 'P · ' + (rosterReady[index] ? '✓ Выбран' : 'Готов');
     const variant = card.querySelector('.roster-variant');
     variant.hidden = !fighter.drunkVariants;
     variant.disabled = rosterReady[index];
@@ -823,19 +996,22 @@ function renderRoster() {
       variant.title = 'Вариант Косяка · Xbox X / ' + keyboardBindingLabel(keymap[index].highKick, false);
     }
   }
-  for (const [slot, tile] of [...rosterView.tiles.children].entries()) {
+  for (const tile of rosterView.tiles.querySelectorAll('[data-slot]')) {
+    const slot = Number(tile.dataset.slot);
     const first = rosterCursor[0] === slot;
     const second = rosterCursor[1] === slot;
     tile.dataset.first = first;
     tile.dataset.second = second;
+    tile.querySelector('.pick-first').textContent = rosterReady[0] ? '1P ✓' : '1P';
+    tile.querySelector('.pick-second').textContent = rosterReady[1] ? '2P ✓' : '2P';
     tile.querySelector('.pick-first').hidden = !first;
     tile.querySelector('.pick-second').hidden = !second;
   }
   const ready = rosterReady.every(Boolean);
   rosterView.arena.disabled = Boolean(rosterPreparation);
   rosterView.fight.disabled = !ready || Boolean(rosterPreparation);
-  rosterView.status.textContent = rosterPreparation ? 'Загрузка бойцов и арены…' : ready ? 'Оба готовы. Нажмите Menu на Xbox или Enter.' :
-    'Портреты для игрока ' + (rosterFocus + 1) + '. Подтвердите выбор каждого бойца.';
+  rosterView.status.textContent = rosterPreparation ? 'Загрузка бойцов и арены…' : ready ? 'Оба игрока готовы' :
+    'Выбирает игрок ' + (rosterFocus + 1);
 }
 
 const portraitPath = model => fighterArtPath(model, 'portrait');
@@ -1060,21 +1236,21 @@ function stepGuideSection(direction, focus = false) {
   if (focus) guide.sections.children[section].focus();
 }
 
-function openGuide(category, settingsBack = false) {
+function openGuide(category, settingsBack = false, slot = selectionScreen() ? rosterCursor[rosterFocus] : lineup[0]) {
   if (settings.dialog.open) settings.dialog.close();
   clearGameKeys();
   guide.settingsBack = settingsBack;
   guide.close.textContent = settingsBack ? 'К настройкам' : 'Закрыть';
-  renderGuide(screen === 'roster' ? rosterCursor[rosterFocus] : lineup[0], category);
+  renderGuide(slot, category);
   guide.dialog.showModal();
 }
 
-function toggleGuide() {
+function toggleGuide(slot) {
   if (guide.dialog.open) {
     guide.dialog.close();
     return;
   }
-  openGuide(0);
+  openGuide(0, false, slot);
 }
 
 function toggleCollisionBoxes() {
@@ -1100,12 +1276,15 @@ function renderRoundSettings() {
   }
   settings.infiniteHealth.setAttribute('aria-pressed', String(roundRules.invulnerable));
   settings.infiniteHealth.querySelector('span').textContent = roundRules.invulnerable ? 'вкл' : 'выкл';
+  settings.roundCodeStatus.hidden = !matchWithoutTimer || !arenaScreens.has(screen);
 }
 
 function updateRoundRules(next) {
-  const timeChanged = next.seconds !== roundRules.seconds;
-  if (timeChanged || next.invulnerable !== roundRules.invulnerable) battleTelemetry.changeRules(next);
+  const previous = effectiveRoundRules();
   roundRules = next;
+  const effective = effectiveRoundRules();
+  const timeChanged = previous.seconds !== effective.seconds;
+  if (timeChanged || effective.invulnerable !== previous.invulnerable) battleTelemetry.changeRules(effective);
   try {
     localStorage.setItem(roundRulesKey, JSON.stringify(next));
   } catch {
@@ -1113,7 +1292,7 @@ function updateRoundRules(next) {
   }
   const inRound = screen === 'intro' || screen === 'fight';
   if (inRound || !arenaScreens.has(screen)) {
-    if (timeChanged) remaining = Math.max(0, (roundRules.seconds ?? Infinity) - (inRound ? combatTime : 0));
+    if (timeChanged) remaining = Math.max(0, (effective.seconds ?? Infinity) - (inRound ? combatTime : 0));
     for (const fighter of fighters) fighter.invulnerable = roundRules.invulnerable;
     updateHud();
   }
@@ -1179,7 +1358,7 @@ function toggleCombatRecording() {
   } else if (['intro', 'fight', 'between', 'transition'].includes(screen)) {
     beginCombatRecording(screen === 'intro' && roundNumber === 1);
     if (screen === 'intro' || screen === 'fight') {
-      battleTelemetry.beginRound(roundNumber, fighters, roundRules, screen === 'intro', arenaViewport.width);
+      battleTelemetry.beginRound(roundNumber, fighters, effectiveRoundRules(), screen === 'intro', arenaViewport.width);
     }
   }
   updateCombatSettings();
@@ -1250,19 +1429,16 @@ function setRosterReady(index, ready) {
   if (rosterPreparation || rosterReady[index] === ready) return;
   rosterReady[index] = ready;
   rosterFocus = ready && !rosterReady[1 - index] ? 1 - index : index;
+  prepareConfirmedRoster();
   playSound(ready ? 'lock' : 'pick');
   renderRoster();
+  if (rosterReady.every(Boolean)) rosterView.fight.focus({ preventScroll: true });
 }
 
 function stepRoster(index, dx, dy) {
   if ((!dx && !dy) || rosterReady[index]) return;
   const slot = rosterCursor[index];
-  const rowCount = Math.ceil(fighterRoster.length / rosterColumns);
-  const row = (Math.floor(slot / rosterColumns) + dy + rowCount) % rowCount;
-  const rowStart = row * rosterColumns;
-  const width = Math.min(rosterColumns, fighterRoster.length - rowStart);
-  const column = Math.min(slot % rosterColumns, width - 1);
-  pickFighter(index, rowStart + (column + dx + width) % width);
+  pickFighter(index, nextRosterSlot(slot, dx, dy));
 }
 
 function updateRoster(pads) {
@@ -1584,7 +1760,7 @@ function frame(stamp) {
   lastFrame = stamp;
   const pads = samplePads();
   const gamepadMenu = pads.some(pad => pad.tap(xbox.menu) || (!view.veil.hidden && pad.tap(xbox.a)));
-  const settingsShortcut = paused || screen === 'menu' || screen === 'roster';
+  const settingsShortcut = paused || screen === 'menu' || selectionScreen();
   if (settings.shortcut.hidden === settingsShortcut) settings.shortcut.hidden = !settingsShortcut;
   if (!dialogOpen() && !paused) advanceRoundFlow(dt);
   let combatAdvanced = false;
@@ -1605,29 +1781,39 @@ function frame(stamp) {
     else if (pads.some(pad => pad.tap(xbox.rb))) stepGuideSection(1);
     else if (pads.some(pad => pad.directions.up)) guide.dialog.scrollTop -= dt * 370;
     else if (pads.some(pad => pad.directions.down)) guide.dialog.scrollTop += dt * 370;
-  } else if (pads.some(pad => pad.tap(xbox.view))) toggleGuide();
+  } else if (pads.some(pad => pad.tap(xbox.view))) {
+    const player = pads.findIndex(pad => pad.tap(xbox.view));
+    toggleGuide(selectionScreen() ? rosterCursor[player] : undefined);
+  }
   else if (settingsShortcut && pads.some(pad => pad.tap(xbox.y))) openSettings();
   else if (screen === 'finish' || screen === 'fatality') updateFinish(dt, pads);
   else if (screen === 'roster') updateRoster(pads);
+  else if (screen === 'versus') updateVersus(pads);
   else if (tappedKeys.has('Escape') && activeFight()) togglePause();
   else if (tappedKeys.has('Enter') || gamepadMenu) activate();
   else if (!paused && !document.hidden) {
     tick(elapsed, pads);
     combatAdvanced = true;
   }
+  if (versusMatch?.phase === 'loading' && stamp - lastVersusProgress >= 100) {
+    lastVersusProgress = stamp;
+    renderVersusProgress();
+  }
   if (!combatAdvanced) resetFightClock();
   updateArenaVolume(dt);
   tappedKeys.clear();
   crouchedAttackKeys.clear();
-  const arena = arenas[screen === 'roster' ? rosterArena : arenaSlot];
+  const arena = arenas[selectionScreen() ? rosterArena : arenaSlot];
   const showBoxes = showCollisionBoxes && screen === 'fight';
   if (collisionLegend.hidden === showBoxes) collisionLegend.hidden = !showBoxes;
   renderCombatMetrics(stamp);
   const renderFraction = combatAdvanced && screen === 'fight' && !showBoxes && !activeThrow && !hitStop
     ? combatClock.renderFraction() : 1;
-  updateArenaCamera(dt, renderFraction);
-  drawFight(context, renderViewport, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
-    arenaScreens.has(screen) ? finale : null, showBoxes, cameraLeft, renderFraction);
+  if (!selectionScreen()) {
+    updateArenaCamera(dt, renderFraction);
+    drawFight(context, renderViewport, floor, fighters, projectiles, hazards, effects, stamp / 1000, arena.snow,
+      arenaScreens.has(screen) ? finale : null, showBoxes, cameraLeft, renderFraction);
+  }
   requestAnimationFrame(frame);
 }
 
@@ -1698,7 +1884,7 @@ document.addEventListener('visibilitychange', () => {
 });
 view.action.addEventListener('click', activate);
 view.skipOpening.addEventListener('click', () => { unlockSound(); dismissOpening(); });
-guide.open.addEventListener('click', toggleGuide);
+guide.open.addEventListener('click', () => toggleGuide());
 guide.close.addEventListener('click', () => guide.dialog.close());
 guide.dialog.addEventListener('close', () => {
   if (guide.dialog.open || !guide.settingsBack) return;
@@ -1728,17 +1914,64 @@ for (const option of metricsView.options) {
 rosterView.back.addEventListener('click', leaveRoster);
 rosterView.change.addEventListener('click', openRoster);
 rosterView.fight.addEventListener('click', fightWithSelection);
-rosterView.arena.addEventListener('click', () => stepArena(1));
+rosterView.arena.addEventListener('click', event => {
+  stepArena(1);
+  if (event.detail) rosterView.title.focus({ preventScroll: true });
+});
 for (const [index, card] of rosterView.players.entries()) {
-  card.querySelector('.roster-ready').addEventListener('click', () => setRosterReady(index, !rosterReady[index]));
-  card.querySelector('.roster-variant').addEventListener('click', () => stepRosterVariant(index));
+  card.querySelector('.roster-ready').addEventListener('click', event => {
+    setRosterReady(index, !rosterReady[index]);
+    if (event.detail && !rosterReady.every(Boolean)) rosterView.title.focus({ preventScroll: true });
+  });
+  card.querySelector('.roster-variant').addEventListener('click', event => {
+    stepRosterVariant(index);
+    if (event.detail) rosterView.title.focus({ preventScroll: true });
+  });
 }
-rosterView.tiles.style.setProperty('--roster-columns', rosterColumns);
+rosterView.tiles.style.setProperty('--roster-columns', rosterGrid[0].length);
+const mysteryTile = document.createElement('div');
+mysteryTile.className = 'roster-mystery';
+mysteryTile.setAttribute('role', 'img');
+mysteryTile.setAttribute('aria-label', 'Эмблема игры «Мех на мех»');
+const emblem = new Image();
+emblem.src = 'assets/game-emblem.webp';
+emblem.alt = '';
+emblem.draggable = false;
+mysteryTile.append(emblem);
+mysteryTile.style.gridColumn = rosterPositions.get('secret').x + 1;
+mysteryTile.style.gridRow = rosterPositions.get('secret').y + 1;
+rosterView.tiles.append(mysteryTile);
+versusView.back.addEventListener('click', backToRoster);
+versusView.start.addEventListener('click', startVersusFight);
+for (const [index, card] of versusView.players.entries()) {
+  card.querySelector('.versus-guide').addEventListener('click', () => {
+    openGuide(0, false, versusMatch.selection[index]);
+  });
+  for (const [slot, action] of versusCodeActions.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = index === 0 ? 'first' : 'second';
+    const binding = attackButtons.find(move => move.id === action);
+    const keys = keymap[index][action].map(keyboardKeyLabel).join(' / ');
+    const symbol = document.createElement('strong');
+    const hint = document.createElement('small');
+    hint.textContent = binding.padLabel + ' · ' + keys;
+    button.append(symbol, hint);
+    button.addEventListener('click', event => {
+      cycleVersusCode(index * 3 + slot);
+      if (event.detail) versusView.title.focus({ preventScroll: true });
+    });
+    versusView.slots.append(button);
+  }
+}
 fighterRoster.forEach((fighter, slot) => {
   const tile = document.createElement('button');
   tile.className = 'roster-tile';
   tile.type = 'button';
   tile.dataset.fighter = fighter.id;
+  tile.dataset.slot = slot;
+  tile.style.gridColumn = rosterPositions.get(slot).x + 1;
+  tile.style.gridRow = rosterPositions.get(slot).y + 1;
   tile.setAttribute('aria-label', 'Выбрать бойца ' + fighter.name);
   const image = new Image();
   image.src = portraitPath(fighter);
@@ -1754,7 +1987,10 @@ fighterRoster.forEach((fighter, slot) => {
     cursor.textContent = (index + 1) + 'P';
     tile.append(cursor);
   }
-  tile.addEventListener('click', () => pickFighter(rosterFocus, slot));
+  tile.addEventListener('click', event => {
+    pickFighter(rosterFocus, slot);
+    if (event.detail) rosterView.title.focus({ preventScroll: true });
+  });
   rosterView.tiles.append(tile);
 });
 view.sound.addEventListener('click', () => {

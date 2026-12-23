@@ -52,8 +52,10 @@ def read_sheet(name, rows, columns, row_edges=None):
                 start = None
         if len(runs) != columns:
             raise ValueError(f'{name}: expected {columns} separated figures in row {row + 1}')
-        for left, right in runs:
-            figure = strip.crop((max(0, left - PADDING), 0, min(strip.width, right + PADDING), strip.height))
+        for index, (left, right) in enumerate(runs):
+            previous_edge = (runs[index - 1][1] + left) // 2 if index else 0
+            next_edge = (right + runs[index + 1][0]) // 2 if index + 1 < len(runs) else strip.width
+            figure = strip.crop((max(previous_edge, left - PADDING), 0, min(next_edge, right + PADDING), strip.height))
             x0, y0, x1, y1 = opaque_mask(figure).getbbox()
             frames.append(figure.crop((x0 - PADDING, y0 - PADDING, x1 + PADDING, y1 + PADDING)))
     return frames
@@ -189,6 +191,45 @@ def export_ground_combat(fighter, attack_edges, block_edges):
         print(fighter, pose, pivot, height)
 
 
+def export_reactions(fighter, reaction_edges, recovery_edges):
+    reactions = read_sheet(f'{fighter}-reactions-sheet', 2, 3, reaction_edges)
+    recovery = read_sheet(f'{fighter}-recovery-sheet', 2, 2, recovery_edges)
+    with Image.open(ASSETS / f'{fighter}-idle.webp') as image:
+        idle = opaque_mask(image.convert('RGBA'))
+    with Image.open(ASSETS / f'{fighter}-hit-back.webp') as image:
+        heavy = opaque_mask(image.convert('RGBA'))
+
+    def content_height(mask):
+        _, top, _, bottom = mask.getbbox()
+        return bottom - top
+
+    def support(mask):
+        return sole_center(mask, support_only=True)
+
+    reaction_scale = 2 * content_height(idle) / sum(content_height(opaque_mask(frame)) for frame in reactions[:2])
+    recovery_scale = content_height(idle) / content_height(opaque_mask(recovery[-1]))
+    idle_offset = sole_center(idle) - idle.width * .50
+    heavy_offset = support(heavy) - heavy.width * .53
+
+    samples = [
+        ('reaction-light', reactions[0], reaction_scale, idle_offset, sole_center),
+        ('reaction-light-recover', reactions[1], reaction_scale, idle_offset, sole_center),
+        ('reaction-heavy', reactions[2], reaction_scale, heavy_offset, support),
+        ('reaction-heavy-recover', reactions[3], reaction_scale, idle_offset, sole_center),
+        ('reaction-air-rise', reactions[4], reaction_scale, 0, lambda mask: mask.width * .51),
+        ('reaction-air-fall', reactions[5], reaction_scale, 0, lambda mask: mask.width * .51),
+        ('reaction-trip-drop', recovery[0], recovery_scale, 0, lambda mask: mask.width * .48),
+        ('reaction-getup-seated', recovery[1], recovery_scale, 0, lambda mask: mask.width * .48),
+        ('reaction-getup-kneel', recovery[2], recovery_scale, 0, lambda mask: mask.width * .50),
+        ('reaction-rise', recovery[3], recovery_scale, idle_offset, sole_center),
+    ]
+    for pose, frame, scale, offset, anchor in samples:
+        frame.putalpha(frame.getchannel('A').point(lambda alpha: alpha if alpha > 4 else 0))
+        height = round(content_height(opaque_mask(frame)) * scale) + 2 * PADDING + 2
+        pivot = export_frame(fighter, pose, frame, scale, height, offset, anchor=anchor)
+        print(fighter, pose, pivot, height)
+
+
 if __name__ == '__main__':
     export_shushun()
     export_stance('shushun', 483, 25.5, 35.26)
@@ -197,3 +238,5 @@ if __name__ == '__main__':
     export_jump('shushun', 483, 25.5, [0, 434, 872, 1312])
     export_ground_combat('nikitos', [0, 512, 1024], [0, 702, 1246])
     export_ground_combat('shushun', [0, 494, 1024], [0, 668, 1218])
+    export_reactions('nikitos', [0, 512, 1024], [0, 510, 1199])
+    export_reactions('shushun', [0, 512, 1024], [0, 493, 1205])

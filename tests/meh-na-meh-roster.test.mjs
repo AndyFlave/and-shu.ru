@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { createContext, runInContext } from 'node:vm'
@@ -75,6 +76,78 @@ test('special effect textures belong only to the fighter whose moves and finishe
   }
 })
 
+test('preparing sprite masks yields between images, deduplicates requests and skips released images', async () => {
+  const context = loadRoster()
+  const timers = []
+  context.setTimeout = callback => timers.push(callback)
+  const jobs = runInContext(`
+    const first = {naturalWidth:100}, second = {naturalWidth:100}, released = {naturalWidth:100};
+    const prepared = [];
+    spriteSilhouette = frame => { prepared.push(frame); spriteSilhouettes.set(frame, {}); };
+    const one = prepareSpriteSilhouette(first);
+    const same = prepareSpriteSilhouette(first);
+    const two = prepareSpriteSilhouette(second);
+    const cancelled = prepareSpriteSilhouette(released);
+    released.naturalWidth=0;
+    ({one,same,two,cancelled});
+  `, context)
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  assert.equal(jobs.one,jobs.same)
+  await flush()
+  assert.equal(timers.length,1)
+  assert.equal(runInContext('prepared.length',context),0)
+  timers.shift()()
+  await jobs.one
+  await flush()
+  assert.equal(runInContext('prepared.length',context),1)
+  assert.equal(timers.length,1)
+  timers.shift()()
+  await Promise.all([jobs.two,jobs.cancelled])
+  assert.equal(runInContext('prepared.length === 2 && spriteSilhouettes.has(first) && spriteSilhouettes.has(second) && !spriteSilhouettes.has(released)',context),true)
+})
+
+test('exported silhouette masks cover the roster and match the current sprite files', () => {
+  const context = loadRoster()
+  const snapshot = JSON.parse(runInContext(`JSON.stringify({
+    masks:exportedSilhouettes,
+    sources:[...new Set([...fighterSprites.values(),...fighterCollisionSprites.values()]
+      .flatMap(sprites=>Object.values(sprites)).map(image=>gameImageSources.get(image)))].sort()
+  })`, context))
+  assert.deepEqual(Object.keys(snapshot.masks).sort(),snapshot.sources)
+  for (const [source, entry] of Object.entries(snapshot.masks)) {
+    const [width,height,hash,rows] = entry
+    assert.equal(createHash('sha256').update(readFileSync(new URL(source,gameRoot))).digest('hex'),hash,
+      `Regenerate silhouettes after changing ${source}`)
+    assert.ok(width>0 && height>0 && rows.length%3===0,source)
+    const sampleWidth=Math.max(1,Math.round(48*width/height))
+    for(let index=0;index<rows.length;index+=3) {
+      const [y,left,right]=rows.slice(index,index+3)
+      assert.ok(y>=0 && y<48 && left>=0 && left<right && right<=sampleWidth,source)
+    }
+  }
+})
+
+test('fighter art packs contain exactly the registered original WebP files', () => {
+  const context = loadRoster()
+  const groups = JSON.parse(runInContext(`JSON.stringify([...fighterArtImages].map(([id,images])=>[id,[...images.keys()].sort()]))`,context))
+  for (const [id,sources] of groups) {
+    const pack=readFileSync(new URL('assets/packs/'+id+'.bin',gameRoot))
+    const headerSize=pack.readUInt32LE(0)
+    const start=4+headerSize
+    const entries=JSON.parse(pack.subarray(4,start).toString('utf8'))
+    assert.deepEqual(entries.map(entry=>entry[0]),sources,id)
+    let offset=0
+    for (const [source,entryOffset,length] of entries) {
+      assert.equal(entryOffset,offset,source)
+      const original=readFileSync(new URL(source,gameRoot))
+      assert.equal(length,original.length,source)
+      assert.ok(pack.subarray(start+offset,start+offset+length).equals(original),`Regenerate art pack after changing ${source}`)
+      offset+=length
+    }
+    assert.equal(start+offset,pack.length,id)
+  }
+})
+
 test('expanded arena camera follows both fighters, respects world edges and preserves the viewport width', () => {
   const context = loadCombat()
   const result = runInContext(`
@@ -104,6 +177,25 @@ test('expanded arena camera follows both fighters, respects world edges and pres
   assert.equal(checks.right, 387.5)
   assert.equal(checks.left, -387.5)
   assert.equal(checks.separated, -180)
+})
+
+test('the camera includes the visible falling silhouette at either edge without changing fighter positions', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const bounds = {left:-387.5,right:1487.5};
+    const right = [{x:400,left:322,right:478},{x:650,left:520,right:791}];
+    const left = [{x:450,left:309,right:580},{x:700,left:622,right:778}];
+    const rightCamera = followArenaCamera(bounds, 1100, right, -345, 1/120, 105);
+    const leftCamera = followArenaCamera(bounds, 1100, left, 345, 1/120, 105);
+    const wide = [{x:200,left:130,right:270},{x:1090,left:940,right:1220}];
+    const wideCamera = followArenaCamera(bounds, 1100, wide, 95, 1/120, 105);
+    JSON.stringify({rightCamera,leftCamera,wideCamera,positions:[...right,...left,...wide].map(fighter=>fighter.x)});
+  `, context)
+  const checks=JSON.parse(result)
+  assert.equal(checks.rightCamera,-309)
+  assert.equal(checks.leftCamera,309)
+  assert.ok(checks.wideCamera>=120 && checks.wideCamera<=130)
+  assert.deepEqual(checks.positions,[400,650,450,700,200,1090])
 })
 
 test('the viewport stops outward movement at maximum separation without dragging a stationary opponent', () => {
@@ -1220,6 +1312,35 @@ test('contact preparation accounts for linked travel and a self-hit that ends be
   assert.equal(result.delayed,result.regular)
 })
 
+test('the wet return uppercut plans a visible step to the recoiling target only within the close follow-up window', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime=1;
+    const stageBounds={left:0,right:1100};
+    const model=fighterRoster[1];
+    const fighter={model,index:0,x:400,y:floor,vy:0,face:1,crouch:true,wetReturnAt:1};
+    const target={model:fighterRoster[2],x:590,y:floor,vy:0,face:-1,stun:.5,knock:65,
+      reaction:{kind:'body',age:0,length:.5,from:1,followUp:{kind:'wetReturn',owner:0}}};
+    groundSilhouetteGap=()=>190;
+    limbHitbox=()=>({left:430,right:550,top:200,bottom:275});
+    let projected;
+    hurtbox=rival=>{projected=rival;return {left:rival.x-50,right:rival.x+50,top:180,bottom:floor};};
+    limbContact=(body,attack,offset)=>offset>=106?{x:body.left,y:240}:null;
+    const plan=()=>{const strike={move:model.moves.upper,face:1,elapsed:0};prepareStrikeContact(fighter,target,strike);return strike.contactStep;};
+    const opening=plan(),age=projected.reaction.age,drift=projected.x-target.x;
+    fighter.wetReturnAt=0;
+    const expired=plan();
+    fighter.wetReturnAt=1;target.x=650;
+    const distant=plan();
+    JSON.stringify({opening,expired,distant,age,drift});
+  `, context)
+  const checks=JSON.parse(result)
+  assert.ok(checks.opening>=106)
+  assert.equal(checks.expired,0)
+  assert.equal(checks.distant,0)
+  assert.ok(checks.age>0 && checks.drift>0)
+})
+
 test('grounded uppercuts and knee strikes keep their supporting foot on the floor in either direction', () => {
   const context = loadCombat()
   const result = JSON.parse(runInContext(`
@@ -1389,6 +1510,122 @@ test('all fighters use separate resting, compression and recoil sprites on the f
       assert.equal(frame.uprightAxes, true)
       assert.equal(frame.foot, 424)
     }
+  }
+})
+
+test('pilot reactions distinguish impact strength, flight, floor contact and the two-step recovery', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 0;
+    JSON.stringify(fighterRoster.slice(0,2).map(model=>{
+      const base = {model,hp:125,x:400,y:floor,vy:0,face:-1,stun:.1};
+      const motion = (kind,age,heavy,extra={})=>fighterFrame({...base,reaction:{kind,age,heavy,from:1,length:.23},...extra});
+      const frames=[motion('body',.01,false),motion('body',.08,false),motion('body',.01,true),motion('body',.12,true),
+        motion('launch',.07,true,{y:floor-45,vy:-180}),motion('launch',.3,true,{y:floor-40,vy:180}),
+        motion('trip',.15,true,{y:floor-10,vy:150}),
+        motion('trip',.25,true,{downed:.24,proneLanding:.03}),motion('trip',.30,true,{downed:.18}),
+        motion('trip',.38,true,{downed:.09}),motion('trip',.43,true,{downed:.03}),
+        fighterFrame({...base,stun:0,reactionRise:.05,reactionRiseFace:-1}),
+        motion('body',.1,true,{stun:0,walking:true})];
+      return frames.map(view=>({pose:view.pose,face:view.face,bottom:frameBottom(view)}));
+    }));
+  `, context)
+  for (const frames of JSON.parse(result)) {
+    assert.deepEqual(frames.map(frame=>frame.pose), ['reaction-light','reaction-light-recover','reaction-heavy',
+      'reaction-heavy-recover','reaction-air-rise','reaction-air-fall','reaction-trip-drop','prone-compress',
+      'prone-rest','reaction-getup-seated','reaction-getup-kneel','reaction-rise','idle'])
+    assert.ok(frames.every(frame=>frame.bottom<=425+1e-8))
+    assert.equal(frames[6].face,-1)
+    assert.equal(frames[7].face,1)
+    assert.equal(frames[9].face,-1)
+    assert.equal(frames[10].face,-1)
+    assert.equal(frames[9].bottom,424)
+    assert.equal(frames[10].bottom,424)
+  }
+})
+
+test('the recovery pushbox grows over the existing prone interval without delaying the next input', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 0;
+    const model = fighterRoster[0];
+    const fighter = {model,hp:125,x:400,y:floor,vy:0,face:1,reaction:{kind:'trip',from:-1}};
+    setProne(fighter,tripProneDuration);
+    const duration = fighter.downed;
+    const samples = [.24,.115,.08,.04,.001].map(downed=>{
+      fighter.downed=downed;fighter.proneLanding=0;return proneRiseProgress(fighter);
+    });
+    fighter.downed=0;beginReactionRise(fighter);
+    JSON.stringify({duration,samples,downed:fighter.downed,rise:fighter.reactionRise,face:fighter.reactionRiseFace});
+  `, context)
+  const { duration, samples, downed, rise, face } = JSON.parse(result)
+  assert.equal(duration,.24)
+  assert.equal(samples[0],0)
+  assert.equal(samples[1],0)
+  assert.ok(samples[2]>0 && samples[2]<samples[3] && samples[3]<samples[4] && samples[4]<1)
+  assert.equal(downed,0)
+  assert.equal(rise,.085)
+  assert.equal(face,1)
+})
+
+test('a voluntary jump after hitstun discards the obsolete impact pose in simulation and bot projection', () => {
+  const context = loadCombat()
+  const adapter = new URL('../games/meh-na-meh/bots/browser-adapter.js', import.meta.url)
+  runInContext(`const balanceStep = 1/60;\n${readFileSync(adapter, 'utf8')}`, context)
+  const result = runInContext(`
+    const combatTime = 0;
+    const stageBounds = {left:44,right:1056};
+    const playSound = () => {};
+    JSON.stringify(fighterRoster.slice(0,2).map(model=>{
+      const fighter = {model,hp:125,x:400,y:floor,vy:0,face:1,stun:0,takeoff:.02,jumpDirection:0,
+        reaction:{kind:'body',age:.19,length:.23,from:-1},reactionRise:.05,
+        airTime:0,airX:0,knock:0,backstep:0,downed:0,landing:0,stride:0};
+      const projected = botProjectedPose(fighter,.03,false);
+      fighter.takeoff=0;launchJump(fighter);fighter.y-=10;
+      return {pose:fighterFrame(fighter).pose,projectedPose:fighterFrame(projected).pose,
+        reaction:fighter.reaction,projectedReaction:projected.reaction,rise:fighter.reactionRise,projectedRise:projected.reactionRise};
+    }));
+  `, context)
+  for (const fighter of JSON.parse(result)) {
+    assert.deepEqual(fighter,{pose:'jump-push',projectedPose:'jump-push',reaction:null,projectedReaction:null,rise:0,projectedRise:0})
+  }
+})
+
+test('a hit on the floor still allows the seated and kneeling phases when the prone interval ends', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = .12;
+    JSON.stringify(fighterRoster.slice(0,2).map(model=>{
+      const fighter = {model,hp:125,x:500,y:floor,vy:0,face:1,stun:0,proneHitAt:0,
+        reaction:{kind:'trip',age:.3,length:.23,from:-1}};
+      return [.18,.09,.03].map(downed=>fighterFrame({...fighter,downed}).pose);
+    }));
+  `, context)
+  assert.deepEqual(JSON.parse(result),Array.from({length:2},()=>['prone-twist','reaction-getup-seated','reaction-getup-kneel']))
+})
+
+test('a knockdown at either wall keeps the visible falling silhouette within the arena and above the floor', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 0;
+    const arenaBounds = {left:0,right:1100};
+    JSON.stringify([1,-1].map(from=>{
+      const fighter = {model:fighterRoster[0],hp:125,x:from>0?995:105,y:floor-3,vy:190,face:-from,
+        reaction:{kind:'trip',from,age:.22,length:.23,heavy:true},previousTickY:floor-5};
+      const before=fighter.x;
+      const bounds={left:0,right:1,top:0,bottom:1};
+      spriteSilhouettes.set(fighterCollisionSprites.get(fighter.model.id)['reaction-trip-drop'],{rows:[bounds],bounds});
+      const body=hurtbox(fighter);
+      const areas=body.rows.map(row=>silhouetteRowBounds(body,row));
+      return {pose:body.pose,left:Math.min(...areas.map(r=>r.left)),right:Math.max(...areas.map(r=>r.right)),
+        bottom:Math.max(...areas.map(r=>r.bottom)),unchanged:fighter.x===before,renderY:renderFlightY(fighter,.5)};
+    }));
+  `, context)
+  for (const row of JSON.parse(result)) {
+    assert.equal(row.pose, 'reaction-trip-drop')
+    assert.ok(row.left >= -1e-8 && row.right <= 1100 + 1e-8 && row.bottom <= 424 + 1e-8)
+    assert.equal(row.unchanged,true)
+    assert.equal(row.renderY,418)
   }
 })
 
@@ -2233,4 +2470,32 @@ test('rage changes Katyukha’s stance and attacks and uses a separate sprite fo
   assert.deepEqual(JSON.parse(result), [
     'idle', 'rage-shout', 'rage-idle', 'rage-guard', 'rage-body-punch', 'headbutt-windup', 'headbutt', 'headbutt-recover', 'idle',
   ])
+})
+
+test('roster navigation reaches every fighter without selecting the reserved center', () => {
+  const context = loadRoster()
+  const result = runInContext(`
+    (() => {
+      const reached = new Set([0]);
+      const pending = [0];
+      while (pending.length) {
+        const slot = pending.shift();
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const next = nextRosterSlot(slot, dx, dy);
+          if (!reached.has(next)) { reached.add(next); pending.push(next); }
+        }
+      }
+      return { slots: [...reached].sort(), center: rosterGrid[1][2], left: nextRosterSlot(5, -1, 0) };
+    })()
+  `, context)
+  assert.deepEqual(Array.from(result.slots), [0, 1, 2, 3, 4, 5, 6, 7, 8])
+  assert.equal(result.center, 'secret')
+  assert.equal(result.left, 4)
+})
+
+test('only registered pre-fight secret codes change match rules', () => {
+  const context = loadRoster()
+  assert.equal(runInContext('versusCodeRule([0,0,0,0,0,0])', context), null)
+  assert.equal(runInContext('versusCodeRule([1,2,3,3,2,1]).withoutTimer', context), true)
+  assert.equal(runInContext('versusCodeRule([1,2,3,3,2,0])', context), null)
 })

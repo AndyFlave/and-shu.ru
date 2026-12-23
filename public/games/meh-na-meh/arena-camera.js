@@ -44,15 +44,20 @@ function arenaWorldWidth(arena, viewportWidth) {
 }
 
 function followArenaCamera(bounds, viewportWidth, fighters, previousLeft, dt, margin) {
-  const first = Math.min(fighters[0].x, fighters[1].x);
-  const last = Math.max(fighters[0].x, fighters[1].x);
+  const first = Math.min(...fighters.map(fighter => Math.min(fighter.x - margin, fighter.left ?? Infinity)));
+  const last = Math.max(...fighters.map(fighter => Math.max(fighter.x + margin, fighter.right ?? -Infinity)));
   const worldLeft = bounds.left;
   const worldRight = bounds.right - viewportWidth;
-  const min = clamp(last + margin - viewportWidth, worldLeft, worldRight);
-  const max = clamp(first - margin, worldLeft, worldRight);
+  const min = clamp(last - viewportWidth, worldLeft, worldRight);
+  const max = clamp(first, worldLeft, worldRight);
   // Keep the scene still while both fighters fit inside the camera's safe area.
-  if (min > max) return clamp((first + last - viewportWidth) / 2, worldLeft, worldRight);
-  return clamp(previousLeft, min, max);
+  if (min <= max) return clamp(previousLeft, min, max);
+  const visibleFirst = Math.min(...fighters.map(fighter => fighter.left ?? fighter.x - margin));
+  const visibleLast = Math.max(...fighters.map(fighter => fighter.right ?? fighter.x + margin));
+  const visibleMin = clamp(visibleLast - viewportWidth, worldLeft, worldRight);
+  const visibleMax = clamp(visibleFirst, worldLeft, worldRight);
+  if (visibleMin <= visibleMax) return clamp(previousLeft, visibleMin, visibleMax);
+  return clamp((visibleFirst + visibleLast - viewportWidth) / 2, worldLeft, worldRight);
 }
 
 function keepFightersInView(fighters, previous, bounds) {

@@ -86,6 +86,11 @@ registerFighter({
     'guard-high-enter': .50000, 'guard-high-impact': .50000, 'guard-low-enter': .51316, 'guard-low-impact': .50484
   },
   kickSupportShift: .31690,
+  reactionPivots: {
+    'reaction-light': .50, 'reaction-light-recover': .50, 'reaction-heavy': .53743, 'reaction-heavy-recover': .50,
+    'reaction-air-rise': .51, 'reaction-air-fall': .51, 'reaction-trip-drop': .48,
+    'reaction-getup-seated': .48, 'reaction-getup-kneel': .50, 'reaction-rise': .50
+  },
   speed: 244, airSpeed: 394, jump: 1034, width: 37, height: 146, spark: '#a1e4d6', throwStyle: 'heave',
   moves: buildNormals({
     highPunch: { reach: 100, startup: .10, damage: 8 },

@@ -3,6 +3,8 @@
 const spriteSilhouettes = new WeakMap();
 const groundProfiles = new WeakMap();
 const limbProfiles = new WeakMap();
+const pendingSilhouettes = new WeakMap();
+let silhouettePreparation = Promise.resolve();
 let silhouetteContext;
 
 function silhouetteFromPixels(pixels, width, height) {
@@ -18,6 +20,10 @@ function silhouetteFromPixels(pixels, width, height) {
       }
     }
   }
+  return silhouetteFromRows(rows);
+}
+
+function silhouetteFromRows(rows) {
   if (!rows.length) return null;
   return {
     rows,
@@ -28,8 +34,7 @@ function silhouetteFromPixels(pixels, width, height) {
   };
 }
 
-function spriteSilhouette(frame) {
-  if (spriteSilhouettes.has(frame)) return spriteSilhouettes.get(frame);
+function rasterSpriteSilhouette(frame) {
   if (typeof document === 'undefined') return null;
   silhouetteContext ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   if (!silhouetteContext) return null;
@@ -39,9 +44,48 @@ function spriteSilhouette(frame) {
   silhouetteContext.canvas.height = height;
   silhouetteContext.drawImage(frame, 0, 0, width, height);
   const { data } = silhouetteContext.getImageData(0, 0, width, height);
-  const silhouette = silhouetteFromPixels(data, width, height);
+  return silhouetteFromPixels(data, width, height);
+}
+
+function exportedSpriteSilhouette(frame) {
+  const entry = exportedSilhouettes[gameImageSources.get(frame)];
+  if (!entry || entry[0] !== frame.naturalWidth || entry[1] !== frame.naturalHeight) return undefined;
+  const width = Math.max(1, Math.round(48 * entry[0] / entry[1]));
+  const encoded = entry[3];
+  const rows = [];
+  for (let index = 0; index < encoded.length; index += 3) {
+    const y = encoded[index];
+    rows.push({ left: encoded[index + 1] / width, right: encoded[index + 2] / width, top: y / 48, bottom: (y + 1) / 48 });
+  }
+  return silhouetteFromRows(rows);
+}
+
+function spriteSilhouette(frame) {
+  if (spriteSilhouettes.has(frame)) return spriteSilhouettes.get(frame);
+  const exported = exportedSpriteSilhouette(frame);
+  const silhouette = exported === undefined ? rasterSpriteSilhouette(frame) : exported;
   spriteSilhouettes.set(frame, silhouette);
   return silhouette;
+}
+
+function prepareSpriteSilhouette(frame) {
+  if (!frame.naturalWidth || spriteSilhouettes.has(frame)) return Promise.resolve();
+  const exported = exportedSpriteSilhouette(frame);
+  if (exported !== undefined) {
+    spriteSilhouettes.set(frame, exported);
+    return Promise.resolve();
+  }
+  const pending = pendingSilhouettes.get(frame);
+  if (pending) return pending;
+  const preparation = silhouettePreparation.then(async () => {
+    if (!frame.naturalWidth || spriteSilhouettes.has(frame)) return;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (frame.naturalWidth) spriteSilhouette(frame);
+  });
+  const job = preparation.finally(() => pendingSilhouettes.delete(frame));
+  pendingSilhouettes.set(frame, job);
+  silhouettePreparation = job.catch(() => {});
+  return job;
 }
 
 function spriteRect(view, area) {
@@ -140,6 +184,25 @@ function frameBottom(view) {
   const body = { ...view, cos: Math.cos(view.angle), sin: Math.sin(view.angle) };
   const rows = spriteSilhouette(view.frame)?.rows ?? [{ left:0, right:1, top:0, bottom:1 }];
   return rows.reduce((limit, row) => Math.max(limit, silhouetteRowBounds(body, row).bottom), -Infinity);
+}
+
+function keepReactionInArena(view) {
+  if (typeof arenaBounds === 'undefined') return 0;
+  const body = { ...view, cos: Math.cos(view.angle), sin: Math.sin(view.angle) };
+  const full = { left:0, right:1, top:0, bottom:1 };
+  const bounds = silhouetteRowBounds(body, full);
+  if (bounds.left >= arenaBounds.left && bounds.right <= arenaBounds.right) return 0;
+  const rows = spriteSilhouette(view.frame)?.rows ?? [full];
+  let left = Infinity;
+  let right = -Infinity;
+  for (const row of rows) {
+    const area = silhouetteRowBounds(body, row);
+    left = Math.min(left, area.left);
+    right = Math.max(right, area.right);
+  }
+  const offset = left < arenaBounds.left ? arenaBounds.left - left : right > arenaBounds.right ? arenaBounds.right - right : 0;
+  view.x += offset;
+  return offset;
 }
 
 function jumpSilhouetteGap(left, right) {

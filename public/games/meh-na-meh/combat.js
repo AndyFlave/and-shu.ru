@@ -23,6 +23,10 @@ const swampFollowUpDamage = 6;
 const proneSpitRange = 265;
 const proneHitBudget = .20;
 const proneHitReaction = .20;
+const proneRiseWindow = .115;
+const reactionRiseDuration = .085;
+const proneLandingDuration = .045;
+const tripProneDuration = .24;
 const swampPoisonTick = { damage: 2, damageOnly: true, nonlethal: true, fixedDamage: true };
 const seriesScale = [1, .83, .70, .61, .52];
 const crouchMoves = { highPunch: 'upper', lowPunch: 'crouchPunch', highKick: 'knee', lowKick: 'crouchKick' };
@@ -525,6 +529,10 @@ function startJump(fighter, direction) {
 
 function launchJump(fighter) {
   const direction = fighter.jumpDirection;
+  if (fighter.model.reactionPivots && !fighter.stun) {
+    fighter.reaction = null;
+    fighter.reactionRise = 0;
+  }
   fighter.vy = -fighter.model.jump;
   fighter.airX = direction * fighter.model.airSpeed * kosyakSpeed(fighter) * edSpeed(fighter) * potSpeed(fighter) * (direction === -fighter.face ? .79 : 1);
   fighter.airTime = 0;
@@ -564,6 +572,16 @@ function setProne(fighter, duration) {
   fighter.downed = duration;
   fighter.proneExtensionLeft = proneHitBudget;
   fighter.proneHitAt = undefined;
+  if (fighter.model.reactionPivots) {
+    fighter.proneLanding = Math.min(proneLandingDuration, duration);
+    fighter.reactionRise = 0;
+  }
+}
+
+function beginReactionRise(fighter) {
+  if (!fighter.model.reactionPivots || !fighter.hp) return;
+  fighter.reactionRise = reactionRiseDuration;
+  fighter.reactionRiseFace = fighter.reaction?.from ? -fighter.reaction.from : fighter.face;
 }
 
 function integrateAir(fighter, dt) {
@@ -584,11 +602,11 @@ function integrateAir(fighter, dt) {
   fighter.airX = 0;
   fighter.roll = 0;
   if (fighter.reaction?.kind === 'trip') {
-    setProne(fighter, .24);
+    setProne(fighter, tripProneDuration);
     openRecoveryWindow(fighter);
     effects.push({ x: fighter.x, y: floor - 2, life: .24, color: '#b8c5a6', dust: true, face: fighter.face });
     playSound('fall');
-  }
+  } else if (fighter.reaction?.kind === 'launch' && !fighter.reaction.releasePose) beginReactionRise(fighter);
   if (!fighter.jumping) return;
   fighter.jumping = false;
   fighter.landing = Math.max(0, jumpLandingTime(fighter) - (dt - flight));
@@ -629,7 +647,13 @@ function moveFighter(fighter, other, input, dt) {
   fighter.attackHeld = input.attackHeld;
   fighter.flash = Math.max(0, fighter.flash - dt);
   fighter.stun = Math.max(0, fighter.stun - dt);
+  const wasDowned = fighter.downed > 0;
   fighter.downed = Math.max(0, fighter.downed - dt);
+  if (fighter.model.reactionPivots) {
+    fighter.proneLanding = Math.max(0, (fighter.proneLanding ?? 0) - dt);
+    fighter.reactionRise = Math.max(0, (fighter.reactionRise ?? 0) - dt);
+    if (wasDowned && !fighter.downed) beginReactionRise(fighter);
+  }
   advanceKosyakState(fighter);
   advanceEdState(fighter);
   if (fighter.reaction) {
@@ -875,18 +899,23 @@ function prepareStrikeContact(fighter, other, strike) {
   const untilContact = Math.max(0, active.elapsed - strike.elapsed);
   let source = fighter;
   let rival = other;
-  // Linked attacks travel toward a recoiling target before the contact frame.
-  if (strike.comboTarget === other && strike.move.travel && grounded(other)) {
+  const linked = strike.comboTarget === other;
+  const wetOpening = other.reaction?.followUp?.kind === 'wetReturn' && other.reaction.followUp.owner === fighter.index &&
+    fighter.wetReturnAt !== undefined && combatTime - fighter.wetReturnAt <= wetArrivalStun && other.stun > untilContact;
+  if (grounded(other) && !other.downed && (linked || other.stun > 0)) {
     const drift = (other.knock ?? 0) * -Math.expm1(-knockDecay * untilContact) / knockDecay;
-    const targetX = clamp(other.x + drift, stageBounds.left, stageBounds.right);
+    const x = clampFighterTravel(other.x + drift, fighter.x, stageBounds);
+    const reaction = other.reaction && { ...other.reaction, age: other.reaction.age + untilContact };
+    rival = { ...other, x, stun: Math.max(0, (other.stun ?? 0) - untilContact), reaction: reaction && reaction.age < reaction.length ? reaction : null };
+  }
+  // Linked attacks travel toward a recoiling target before the contact frame.
+  if (linked && strike.move.travel && grounded(other)) {
     const gap = standingBodyGap(fighter, other);
     const remainingTravel = strike.move.travel * (1 - easeGrapple(strike.elapsed / strikeTravelTime(strike)));
-    const approach = Math.min(remainingTravel, Math.max(0, (targetX - fighter.x) * strike.face - gap));
-    const reaction = other.reaction && { ...other.reaction, age: other.reaction.age + untilContact };
+    const approach = Math.min(remainingTravel, Math.max(0, (rival.x - fighter.x) * strike.face - gap));
     source = { ...fighter, x: fighter.x + strike.face * approach };
-    rival = { ...other, x: targetX, reaction: reaction && reaction.age < reaction.length ? reaction : null };
-    active.comboTarget = rival;
   }
+  if (linked) active.comboTarget = rival;
   if (!closeMeleePosition(source, rival, active)) return;
   // The self-hit animation ends before the delayed strike becomes active.
   if (source.drunk?.mishapUntil && source.drunk.mishapUntil <= combatTime + untilContact) {
@@ -897,8 +926,7 @@ function prepareStrikeContact(fighter, other, strike) {
   const target = hurtbox(rival);
   if (strike.move.level === 'high' && rival.crouch) return;
   if (attack.bottom < target.top || attack.top > target.bottom) return;
-  const linked = strike.comboTarget === other;
-  const padding = linked ? 10 : 3;
+  const padding = linked || wetOpening ? 10 : 3;
   if (limbContact(target, attack)) {
     if (linked) {
       for (let step = padding; step > 0; step -= 2) {
@@ -911,7 +939,7 @@ function prepareStrikeContact(fighter, other, strike) {
     return;
   }
   const shortStrike = ['upper', 'crouch-punch', 'crouch-knee'].includes(strike.move.pose);
-  const maxStep = (linked ? 74 : shortStrike ? 66 : 45) * fighterScale;
+  const maxStep = (wetOpening && strike.move.uppercut ? 98 : linked ? 74 : shortStrike ? 66 : 45) * fighterScale;
   const gap = strike.face > 0 ? target.left - attack.right : attack.left - target.right;
   for (let step = Math.max(4, Math.ceil(gap / 4) * 4); step <= maxStep; step += 4) {
     if (limbContact(target, attack, step * strike.face)) {
@@ -1267,8 +1295,21 @@ function jumpBodyGap(jumper, opponent, groundGap) {
   return groundGap * easeGrapple(overlap / (opponentHeight * .65));
 }
 
+function proneRiseProgress(fighter) {
+  if (!fighter.model.reactionPivots || !fighter.hp || !fighter.downed || fighter.proneLanding > 0 ||
+      !grounded(fighter) || fighter.throwFrame || kosyakInPuddle(fighter)) return 0;
+  return easeGrapple(1 - fighter.downed / proneRiseWindow);
+}
+
 function pushboxGap(left, right) {
   if (left.wetRitual || right.wetRitual) return 0;
+  if (grounded(left) && grounded(right)) {
+    const rise = Math.max(proneRiseProgress(left), proneRiseProgress(right));
+    if (rise > 0) {
+      const gap = baseBodyGap(left, right);
+      return gap + (standingBodyGap(left, right) - gap) * rise;
+    }
+  }
   if (jumpAgainstGround(left, right)) return jumpBodyGap(left, right, standingBodyGap(left, right));
   if (jumpAgainstGround(right, left)) return jumpBodyGap(right, left, standingBodyGap(left, right));
   if (crossingBodies(left, right)) return jumpSilhouetteGap(left, right);
@@ -1296,6 +1337,8 @@ function separateFighters() {
   // During a passive leap, resolve contact on the moving fighter before shifting a grounded opponent.
   if (jumpAgainstGround(left, right) && right.x === right.lastX) separatedLeft = right.x - gap;
   else if (jumpAgainstGround(right, left) && left.x === left.lastX) separatedLeft = left.x;
+  else if (proneRiseProgress(left) && right.x === right.lastX) separatedLeft = right.x - gap;
+  else if (proneRiseProgress(right) && left.x === left.lastX) separatedLeft = left.x;
   left.x = clamp(separatedLeft, stageBounds.left, stageBounds.right - gap);
   right.x = left.x + gap;
   if (pushing) {
@@ -2099,10 +2142,11 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     : move.hazard && disoriented ? target.reaction?.followUp : undefined;
   target.reaction = {
     kind: reaction, age: 0, length: Math.max(disorientation, guarded ? .125 : move.hazard ? .095 : reactionLength),
-    from: face, finisher: guarded ? 0 : move.finisher, disoriented, followUp,
+    from: face, heavy, finisher: guarded ? 0 : move.finisher, disoriented, followUp,
     guardLevel: guarded ? (target.crouch ? 'low' : 'high') : undefined,
     strongDisorientation: Boolean(disorientation && (move.strongDisorientation || target.reaction?.strongDisorientation && target.stun))
   };
+  if (target.model?.reactionPivots) target.reactionRise = 0;
   if (!guarded && move.interruptsSeries && target.strike) {
     const interrupted = target.strike;
     if (interrupted.comboTarget && !interrupted.linkTarget) openRecoveryWindow(interrupted.comboTarget);
