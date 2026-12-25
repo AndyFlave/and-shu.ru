@@ -1581,7 +1581,8 @@ function abilityEffect(fighter, strike, other) {
 
 function emitHiccup(fighter, strike) {
   const pulse = strike.pulses ?? 0;
-  const jitter = amount => (Math.random() - .5) * amount;
+  const random = fighter.random ?? Math.random;
+  const jitter = amount => (random() - .5) * amount;
   const forward = strike.face === 1 ? 0 : Math.PI;
   const angles = [jitter(.055), -.44 + jitter(.23), .39 + jitter(.20), -.92 + jitter(.22),
     2.35 + jitter(.52), -2.54 + jitter(.45)].map(angle => forward + strike.face * angle);

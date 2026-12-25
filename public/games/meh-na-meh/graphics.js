@@ -804,12 +804,6 @@ function drawFighter(ctx, fighter, mirror, staggerTime = null, handOnly = false,
     ctx.ellipse(view.drawX + u * view.width, view.drawY + v * view.height, 19, 17, 0, 0, Math.PI * 2);
     ctx.clip();
   }
-  if (fighter.shadow) {
-    ctx.filter = 'brightness(0)';
-    ctx.drawImage(view.frame, view.drawX, view.drawY, view.width, view.height);
-    ctx.restore();
-    return;
-  }
   const filters = [];
   const blade = heldKatana(view);
   drawScabbard(ctx, fighter, view);
@@ -1653,8 +1647,8 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     ctx.save();
     ctx.translate(drawPositions[fighter.index] - fighter.x, renderFlightY(fighter, renderFraction) - fighter.y);
     drawFighter(ctx, fighter, mirror, finale && fighter.index !== finale.winner ? finale.elapsed : null, false, frames?.[fighter.index]);
-    if (!fighter.shadow && fighter.sanyaSmoke) drawSanyaBreath(ctx, fighter.sanyaSmoke);
-    if (mirror && fighter.hp && !fighter.shadow) {
+    if (fighter.sanyaSmoke) drawSanyaBreath(ctx, fighter.sanyaSmoke);
+    if (mirror && fighter.hp) {
       ctx.fillStyle = fighter.index ? '#a1d9cf' : '#ebcb79';
       ctx.font = 'bold 12px monospace';
       ctx.textAlign = 'center';
@@ -1663,7 +1657,7 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     ctx.restore();
   }
   if (grab?.showHands) drawFighter(ctx, grab.hit.source, mirror, null, true);
-  if (grab?.edGrapple && !grab.hit.source.shadow) drawEdGrapple(ctx, grab, viewportLeft, viewport.width);
+  if (grab?.edGrapple) drawEdGrapple(ctx, grab, viewportLeft, viewport.width);
   for (const hazard of hazards) {
     if (hazard.type !== 'wetAnchor' || !hazard.holding) continue;
     const target = fighters[1 - hazard.owner];

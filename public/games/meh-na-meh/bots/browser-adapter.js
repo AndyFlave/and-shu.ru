@@ -725,6 +725,11 @@ function readBotView(actor,rival,pilot,frame) {
 function smartBalanceDecide(actor,rival,pilot,frame) {
   pilot.fightingBot ??= createFightingBot(pilot.style.id,pilot.random);
   const view=readBotView(actor,rival,pilot,frame);
+  if (pilot.shown) {
+    for (const option of view.options) {
+      if (option.family === 'special' && !pilot.shown.has(option.id)) option.value += 18;
+    }
+  }
   const intent=decideFightingBot(pilot.fightingBot,view);
   if (intent.cancel) {
     pilot.keys.length=0;

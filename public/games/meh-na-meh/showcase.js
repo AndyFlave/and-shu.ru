@@ -31,17 +31,31 @@ function demoPad(pilot, actor, key) {
   return balancePad(pilot, buttons, directions);
 }
 
-function demoPlan(model) {
-  const rage = model.abilities.find(ability => ability.move.spawn === 'rage')?.move;
-  const abilities = model.abilities.map(ability => ({ type: 'ability', ...ability, ability }));
-  if (rage?.headbutt) abilities.push({ type: 'ability', name: 'Удар головой', input: ['headbutt'], rageOnly: true });
-  const combos = [...model.combos, ...(rage?.combos ?? []).map(combo => ({ ...combo, rageOnly: true }))];
-  return [
-    { type: 'spar', name: 'Поединок' },
-    ...abilities,
-    ...combos.map(combo => ({ type: 'combo', ...combo })),
-    ...finisherOptions(model).map(script => ({ type: 'finish', ...script }))
-  ];
+// Opponent and seed per roster slot. Both bots play the full match under normal combat rules.
+const demoMatches = [
+  [6, 8969], [5, 1554], [3, 2233], [4, 3134], [8, 4257],
+  [7, 5602], [4, 6281], [1, 6886], [6, 16114]
+];
+
+function demoRandom(seed) {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function demoPilots(seed, shown) {
+  return ['pressure', 'neutral'].map((id, i) => ({
+    style: { id }, random: demoRandom(seed + i), keys: [], shown: i === 0 ? shown : undefined
+  }));
+}
+
+function demoInputs(pilots, frame) {
+  return fighters.map((actor, i) => {
+    if (actor.strike?.ability) pilots[i].shown?.add(actor.strike.ability.name);
+    return smartBalanceDecide(actor, fighters[1 - i], pilots[i], frame);
+  });
 }
 
 let demoBots;
@@ -49,7 +63,7 @@ function loadDemoBots() {
   if (demoBots) return demoBots;
   demoBots = Promise.all(['controller', 'browser-adapter'].map(name => new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = 'bots/' + name + '.js?v=20261225-10';
+    script.src = 'bots/' + name + '.js?v=20261225-12';
     script.onload = resolve;
     script.onerror = reject;
     document.head.append(script);
@@ -64,196 +78,116 @@ function startShowcase() {
   if (showcase || screen !== 'menu') return;
   if (navigator.userActivation?.hasBeenActive) unlockSound();
   clearGameKeys();
-  const saved = { lineup, lineupVariants, arenaSlot, matchWithoutTimer };
+  const saved = { lineup, lineupVariants, arenaSlot };
   const panels = document.createElement('div');
-  const curtain = document.createElement('div');
-  curtain.className = 'demo-cut';
-  view.stage.append(curtain);
   panels.className = 'demo-caption';
   const label = document.createElement('strong');
   const controls = document.createElement('span');
-  controls.textContent = '← →  Боец   ·   ↓  Дальше   ·   Space / Menu  Пауза   ·   Esc / B  Выход';
   panels.append(label, controls);
   view.stage.append(panels);
   view.stage.classList.add('showcase');
   view.action.blur();
   view.veil.hidden = true;
-  screen = 'demo';
-  matchWithoutTimer = true;
-  const plans = fighterRoster.map(demoPlan);
-  let chapter = 0, index = 0, clock = 0, frame = 0, command = 0;
-  let beat, pilots, pending, loaded = false, waiting = false, done = false;
-  let opponent, generation = 0, performed = false, landed = false;
+  let chapter = 0, generation = 0, clock = 0, frame = 0;
+  let pilots, command = 0, loading = false, finishingMove;
+  const shown = new Set();
 
   function stop() {
     generation++;
     panels.remove();
-    curtain.remove();
     view.stage.classList.remove('showcase');
     showcase = null;
-    ({ lineup, lineupVariants, arenaSlot, matchWithoutTimer } = saved);
+    resizePresentation(stageSize);
+    ({ lineup, lineupVariants, arenaSlot } = saved);
     clearGameKeys();
   }
 
-  function pause(value = true) {
+  function pause(value) {
     paused = value;
     panels.classList.toggle('paused', paused);
     controls.textContent = paused ? 'Пауза  ·  Space / Menu  Продолжить  ·  Esc / B  Выход' :
-      '← →  Боец   ·   ↓  Дальше   ·   Space / Menu  Пауза   ·   Esc / B  Выход';
+      '← →  Боец   ·   Space / Menu  Пауза   ·   Esc / B  Выход';
   }
 
-  async function select(slot, position = 0) {
+  async function select(slot) {
     const request = ++generation;
-    loaded = false;
-    curtain.style.opacity = '1';
+    loading = true;
+    screen = 'demo';
     chapter = slot;
-    index = position;
-    beat = plans[chapter][index];
+    view.veil.hidden = true;
+    finishView.panel.hidden = true;
+    view.lines.hidden = true;
+    showCue();
     const model = fighterRoster[chapter];
-    if (!index) {
-      // These matchups can drop the last link on the opponent's recoil pose.
-      const candidates = fighterRoster.filter(fighter => fighter !== model &&
-        !(['eluardo', 'shushun'].includes(model.id) && fighter.id === 'katyukha') &&
-        !(model.id === 'shushun' && fighter.id === 'sanya'));
-      opponent = fighterRoster.indexOf(candidates[Math.floor(Math.random() * candidates.length)]);
-    }
-    const rival = beat.onlyAgainst ? fighterRoster.findIndex(f => f.id === beat.onlyAgainst) : opponent;
-    const pair = [chapter, rival];
+    label.textContent = model.name + ' · Загрузка';
+    const [opponent, seed] = demoMatches[chapter];
+    const pair = [chapter, opponent];
     const arena = chapter % arenas.length;
-    if (lineup[0] !== chapter || lineup[1] !== rival || !pending) {
-      label.textContent = model.name + ' · Загрузка';
-      pending = Promise.all([loadDemoBots(), prepareMatchArt(pair, arenas[arena])]);
-      try {
-        await pending;
-      } catch {
-        if (request === generation) {
-          returnToMainMenu();
-          view.description.textContent = 'Не удалось загрузить демонстрацию. Повторите запуск.';
-        }
-        return;
+    try {
+      await Promise.all([loadDemoBots(), prepareMatchArt(pair, arenas[arena])]);
+    } catch {
+      if (request === generation) {
+        returnToMainMenu();
+        view.description.textContent = 'Не удалось загрузить демонстрацию. Повторите запуск.';
       }
+      return;
     }
     if (request !== generation) return;
     lineup = pair;
+    shown.clear();
     lineupVariants = [0, 0];
     arenaSlot = arena;
     releaseUnusedFighterArt(pair);
-    resetMatch();
-    resetArena();
-    screen = 'fight';
-    finale = null;
-    roundResult = null;
-    finishView.panel.hidden = true;
-    showCue();
-    view.lines.hidden = true;
-    view.veil.hidden = true;
     renderArena(arenas[arena]);
-    if (arenaTrack.getAttribute('src') !== arenas[arena].music) arenaTrack.src = arenas[arena].music;
-    syncTracks();
-    const [hero, shadow] = fighters;
-    shadow.shadow = true;
-    const move = beat.move ?? {};
-    const ranged = move.projectile || ['portal','summon','wetBrood','wetAnchor','arthur','kosyakGeyser','anchor','ouroboros'].includes(move.spawn);
-    const gap = beat.type === 'spar' ? 320 : move.airOnly ? 123 : ranged ? 230 : bodyGap(hero, shadow);
-    hero.x = hero.lastX = baseArenaWidth / 2 - gap / 2;
-    shadow.x = shadow.lastX = hero.x + gap;
-    if (beat.rageOnly) hero.rageUntil = 5;
-    if (move.spawn === 'rage') hero.rageCharge = move.damageThreshold;
-    if (beat.furyOnly) hero.bar.furyUntil = 5;
-    if (beat.respectRoute) hero.bar.nameUntil = 5;
-    if (beat.teaOnly) hero.teaUntil = 5;
-    if (beat.potMemoryOnly) hero.potMemoryFollowUntil = 3;
-    if (move.beerBurst || move.spawn === 'potMemory') {
-      shadow.beer = 80;
-      shadow.beerUntil = 6;
-    }
-    if (move.spawn === 'kosyakShout') shadow.provocationUntil = 2;
-    if (beat.type === 'finish') {
-      wins[0] = 1;
-      revived[1] = true;
-      shadow.hp = 5;
-    }
-    pilots = ['pressure', 'neutral'].map(id => ({ style: {id}, random: Math.random, keys: [] }));
-    frame = command = 0;
-    performed = landed = waiting = done = false;
-    lastHud = '';
-    updateHud();
-    updateArenaCamera(Infinity);
-    label.textContent = model.name + '  /  ' + beat.name;
-    loaded = true;
-  }
-  function advance() {
-    if (index + 1 < plans[chapter].length) select(chapter, index + 1);
-    else if (chapter + 1 < plans.length) select(chapter + 1);
-    else {
-      done = true;
-      pause();
-      label.textContent = 'Демонстрация завершена';
-      controls.textContent = 'Space / Menu  Сначала  ·  Esc / B  Выход';
-    }
-  }
-
-  function step() {
-    const [hero, shadow] = fighters;
-    const move = beat.move ?? {};
-    const spar = beat.type === 'spar';
-    const finish = beat.type === 'finish';
-    let key, response;
-    const first = move.airOnly ? 43 : 7;
-    if (move.airOnly && frame === 0) key = 'up';
-    if (finish && screen === 'fight' && frame === 8) key = 'highKick';
-    if (finish && screen === 'finish' && finale.elapsed > .32 && frame % 4 === 0) key = beat.input[command++];
-    if (beat.type === 'combo') {
-      if (frame === 7 || hero.strike?.connected && hero.strike.depth === command) key = beat.input[command++];
-    } else if (beat.type === 'ability') {
-      if (frame >= first && (frame - first) % 4 === 0) key = beat.input[command++];
-      if (move.charge && command === beat.input.length && frame < first + 36) key = beat.input.at(-1);
-      if (move.spawn === 'potTaunt' && frame === 30) response = 'highPunch';
-      if (move.spawn === 'sanyaSmoke' && frame >= 61 && (frame - 61) % 4 === 0) key = ['down','forward','lowPunch'][(frame - 61) / 4];
-      if (move.spawn === 'sanyaRewind' && frame >= 48 && (frame - 48) % 4 === 0) key = ['down','forward','lowPunch'][(frame - 48) / 4];
-    }
-    const pads = spar ? fighters.map((actor, i) => smartBalanceDecide(actor, fighters[1-i], pilots[i], frame)) :
-      [demoPad(pilots[0], hero, key), demoPad(pilots[1], shadow, response)];
-    if (screen === 'finish' || screen === 'fatality') updateFinish(balanceStep, pads);
-    else if (screen === 'fight') tick(balanceStep, pads);
-    if (beat.ability && hero.strike?.ability === beat.ability) performed = true;
-    if (beat.input?.[0] === 'headbutt' && hero.strike?.key === 'headbutt') performed = true;
-    if (beat.type === 'combo' && hero.strike?.connected && hero.strike.depth === beat.input.length) performed = true;
-    if (shadow.hp < shadow.maxHealth) landed = true;
-    if (finish && finale?.executing && finale.script.name === beat.name) performed = true;
-    frame++;
-    const duration = spar ? 280 : beat.type === 'combo' ? 45 + beat.input.length * 31 : 158;
-    const remaining = finish ? waiting ? 26 - frame : 100 : duration - frame;
-    curtain.style.opacity = String(clamp(1 - Math.min(frame, remaining) / 8, 0, 1));
-    if (finish && screen === 'match') {
-      if (!waiting) {
-        waiting = true;
-        frame = 0;
-      }
-      if (frame > 26) advance();
-    } else if (finish && frame > 580) advance();
-    else if (!finish && (frame >= duration || screen !== 'fight')) advance();
-  }
-
-  function navigate(delta) {
-    select((chapter + delta + plans.length) % plans.length);
+    showcase.random = demoRandom(seed + 2);
+    startMatch();
+    label.textContent = (chapter + 1) + '/' + demoMatches.length + '   ·   ' + model.name + '  /  ' + fighterRoster[opponent].name;
+    loading = false;
+    clock = 0;
     pause(false);
   }
 
-  function resume() {
-    if (done) select(0);
-    pause(!paused);
+  function finishers(winner) {
+    const options = finisherOptions(winner.model);
+    finishingMove = winner.model.id === 'kosyak'
+      ? options.find(move => move.animation === 'kosyakKeg')
+      : options[Math.floor(Math.random() * options.length)];
+    return [finishingMove];
+  }
+
+  function step() {
+    advanceRoundFlow(balanceStep);
+    if (screen === 'intro') {
+      if (!pilots || frame) {
+        pilots = demoPilots(demoMatches[chapter][1] + roundNumber * 101, shown);
+      }
+      frame = command = 0;
+      tick(balanceStep, pilots.map(pilot => balancePad(pilot)));
+    } else if (screen === 'fight') {
+      tick(balanceStep, demoInputs(pilots, frame));
+      frame++;
+    } else if (screen === 'finish' || screen === 'fatality') {
+      const key = screen === 'finish' && finale.elapsed > .38 && frame % 4 === 0 ? finishingMove.input[command++] : undefined;
+      const pads = fighters.map((actor, i) => demoPad(pilots[i], actor, i === finale.winner ? key : undefined));
+      updateFinish(balanceStep, pads);
+      frame++;
+    } else if (screen === 'match' && roundResult.elapsed >= 2.4) {
+      select((chapter + 1) % demoMatches.length);
+    }
+  }
+
+  function navigate(delta) {
+    select((chapter + delta + demoMatches.length) % demoMatches.length);
   }
 
   function update(dt, pads) {
     if (pads.some(pad => pad.tap(xbox.b))) return returnToMainMenu();
-    if (pads.some(pad => pad.directionTap('down')) && loaded && !done) advance();
-    if (pads.some(pad => pad.tap(xbox.menu))) resume();
+    if (pads.some(pad => pad.tap(xbox.menu))) pause(!paused);
     if (pads.some(pad => pad.directionTap('right'))) navigate(1);
     if (pads.some(pad => pad.directionTap('left'))) navigate(-1);
-    if (paused || !loaded || document.hidden) return;
+    if (paused || loading || document.hidden) return;
     clock += dt;
-    while (clock >= balanceStep && loaded && !paused) {
+    while (clock >= balanceStep && !loading) {
       clock -= balanceStep;
       step();
     }
@@ -268,21 +202,18 @@ function startShowcase() {
       unlockSound();
       syncTracks();
     }
-    if (event.code === 'Space' || event.code === 'Enter') resume();
+    if (event.code === 'Space' || event.code === 'Enter') pause(!paused);
     if (event.code === 'ArrowRight') navigate(1);
     if (event.code === 'ArrowLeft') navigate(-1);
-    if (event.code === 'ArrowDown' && loaded && !done) advance();
     if (event.code === 'KeyF') {
       if (document.fullscreenElement) document.exitFullscreen();
-      else document.documentElement.requestFullscreen();
+      else document.documentElement.requestFullscreen().catch(() => {});
     }
     return true;
   }
 
-  showcase = { update, pause, stop, key, get status() {
-    return { chapter, index, frame, loaded, done, performed, landed, beat, opponent };
-  } };
-  pause(false);
+  showcase = { update, stop, key, finishers };
+  resizePresentation(stageSize);
   select(0);
 }
 

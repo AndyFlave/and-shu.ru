@@ -120,7 +120,8 @@ const roundTimeOptions = new Map(settings.roundTimes.map(button =>
 const roundRulesKey = 'meh-na-meh.round-rules';
 let roundRules = readRoundRules();
 let matchWithoutTimer = false;
-const effectiveRoundRules = () => matchWithoutTimer ? { ...roundRules, seconds: null } : roundRules;
+const effectiveRoundRules = () => showcase ? { seconds: defaultRoundLength, invulnerable: false } :
+  matchWithoutTimer ? { ...roundRules, seconds: null } : roundRules;
 const mainMenuTitle = [...view.title.childNodes];
 const guideCategories = ['Особые', '2 удара', '3–4 удара', '5 ударов', 'Управление'];
 const controlsSection = guideCategories.length - 1;
@@ -166,6 +167,7 @@ let effects;
 let screen = 'opening';
 let openingLeft = openingDuration;
 let paused = false;
+let showcase = null;
 let lineup = [0, 1];
 let lineupVariants = [0, 0];
 let arenaSlot = 0;
@@ -200,7 +202,6 @@ let audio;
 let muted = false;
 let needsSoundGesture = false;
 let showCollisionBoxes = false;
-let showcase = null;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const inArena = x => x >= arenaBounds.left && x <= arenaBounds.right;
@@ -281,7 +282,7 @@ function resizePresentation({ width, height }) {
   const requiredWidth = fighters?.length === 2 ? Math.abs(fighters[0].x - fighters[1].x) + 2 * cameraMargin + cameraSeparationPadding : 0;
   const previousWidth = renderViewport.width;
   const { displayWidth, displayHeight, renderWidth, renderHeight, viewWidth } =
-    fitArenaPresentation(width, height, window.devicePixelRatio || 1, requiredWidth);
+    fitArenaPresentation(width, height, window.devicePixelRatio || 1, showcase ? baseArenaWidth : requiredWidth);
   renderViewport.width = viewWidth;
   cameraLeft += (previousWidth - viewWidth) / 2;
   configureViewportSeparation();
@@ -301,14 +302,16 @@ function resetArena() {
   resetFightClock();
   configureArenaBounds();
   cameraLeft = (baseArenaWidth - renderViewport.width) / 2;
+  const rules = effectiveRoundRules();
   fighters = lineup.map((slot, index) => {
     const model = fighterRoster[slot];
     const arenaHealthBonus = arenas[arenaSlot].healthBonuses?.[model.id] ?? 0;
     const maxHealth = (model.maxHealth ?? defaultMaxHealth) + arenaHealthBonus;
     return {
       model, index, hp: maxHealth, maxHealth, arenaHealthBonus,
+      random: showcase?.random ?? Math.random,
       x: baseArenaWidth * (index ? .72 : .28), y: floor, face: index ? -1 : 1,
-      invulnerable: roundRules.invulnerable,
+      invulnerable: rules.invulnerable,
       vy: 0, airX: 0, airTime: 0, airSpent: false, roll: 0, jumpUntil: 0, jumpDirection: 0,
       takeoff: 0, jumping: false, landing: 0, downed: 0, reaction: null, guardStun: false,
       proneLanding: 0, reactionRise: 0, reactionRiseFace: index ? -1 : 1,
@@ -328,7 +331,7 @@ function resetArena() {
   effects = [];
   activeThrow = null;
   combatTime = 0;
-  remaining = effectiveRoundRules().seconds ?? Infinity;
+  remaining = rules.seconds ?? Infinity;
   hitStop = 0;
   fightCue = 0;
   lineTime = 0;
@@ -339,7 +342,6 @@ function resetArena() {
 }
 
 function fighterPerk(fighter) {
-  if (fighter.shadow) return '';
   if (fighter.anchorBind) return fighter.anchorBind.pull > 0 ? 'Пойман нитями' : 'Гипноз';
   if (wetAnklesHeld(fighter)) return 'Ноги схвачены';
   if (potMemoryActive(fighter)) return 'Провал памяти';
@@ -376,8 +378,8 @@ function updateHud() {
   else view.timer.removeAttribute('aria-label');
   view.round.textContent = 'Раунд ' + roundNumber;
   for (const [index, fighter] of fighters.entries()) {
-    view.names[index].textContent = fighter.shadow ? "Тень" : fighter.model.shortName ?? fighter.model.name;
-    view.names[index].title = fighter.shadow ? "Тень" : fighter.model.name;
+    view.names[index].textContent = fighter.model.shortName ?? fighter.model.name;
+    view.names[index].title = fighter.model.name;
     const { maxHealth } = fighter;
     const hp = fighter.invulnerable ? maxHealth : fighter.hp;
     view.life[index].style.setProperty('--life', hp / maxHealth);
@@ -527,7 +529,7 @@ function startFinishWindow(winner) {
   hazards = [];
   effects = [];
   updateArenaCamera(Infinity);
-  const options = finisherOptions(winner.model);
+  const options = showcase ? showcase.finishers(winner) : finisherOptions(winner.model);
   finale = { winner: winner.index, face: winner.face, script: options[0],
     options, progresses: options.map(() => 0),
     center: cameraLeft + renderViewport.width / 2,
@@ -1971,10 +1973,7 @@ function clearGameKeys() {
 }
 function suspendFight() {
   lastFrame = 0;
-  if (showcase) {
-    showcase.pause();
-    return;
-  }
+  if (showcase) return;
   clearGameKeys();
   if (activeFight() && !paused) togglePause();
 }
