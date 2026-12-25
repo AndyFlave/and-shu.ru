@@ -84,7 +84,7 @@ function potAbilityEffect(fighter, strike, rival) {
   } else if (move.spawn === 'potBan') {
     fighter.potRageUntil = combatTime + 4;
     fighter.potMusicUntil = combatTime + 5.5;
-    showLines([[fighter.index, 'НАСТЯ НЕ ДАЁТ!']], .95);
+    showLines([[fighter.index, 'БЕЗ МУЗЫКИ ЗЛЕЕ!']], .95);
     effects.push({ x:fighter.x, y:fighter.y-150* fighterScale, face:-face, life:.55, potHeadphones:true });
     playSound('potSnatch');
     playFighterReaction(fighter, 'rage', 1);
