@@ -2,7 +2,7 @@
 
 registerFighter({
   id: 'potekha', name: 'Потеха', line: 'ЕДУ НА РОДИНУ К КО РЕ ШАМ!!!',
-  lore: 'Тренер из Сямжи, мастер ударов ногой с разворота. Все его знают, даже Джоня, которого Потеха когда-то одолел вертухой. Сам он всё забыл. Настя запрещает рэп и Wildways, остались ириски.',
+  lore: 'Тренер из Сямжи, мастер ударов ногой с разворота. Все его знают, даже Джоня, которого Потеха когда-то одолел вертухой. Сам он всё забыл. Под рэп и Wildways тренирует корешей. После спарринга делит с ними ириски.',
   heightCm: 178, weightKg: 92, armLengthCm: 76, legLengthCm: 93,
   style: 'Мощные удары пяткой с разворота с места и в прыжке, подсечка, рывок с бронёй и контратаки.',
   specialName: 'Вертухи КО РЕ ШАМ · Я никого не помню',
@@ -39,7 +39,7 @@ registerFighter({
     { name: 'Я никого не помню', input: ['down','back','lowPunch'],
       description: 'В радиусе 330 единиц сбрасывает опьянение, накопленную ярость и активные усиления соперника. На секунду не даёт включать и накапливать эти усиления. Блок, прыжок или выход из зоны спасают.',
       move: { pose: 'memory-wipe', startup: .23, active: .12, recovery: .27, spawn: 'potMemory', cooldown: 7 } },
-    { name: 'Жопа за ириску', input: ['down','back','lowKick'],
+    { name: 'Ириска с подвохом', input: ['down','back','lowKick'],
       description: 'Разворачивается и дразнит соперника. На 0,95 с уменьшает входящий урон на 40%. Если получает обычный контактный удар вблизи, автоматически отвечает вертухой.',
       move: { pose: 'taunt-back', startup: .17, active: .09, recovery: .91, spawn: 'potTaunt', provocation:true, cooldown: 4.5 } },
     { name: 'Пацанский заряд', input: ['back','forward','highKick'],
@@ -50,8 +50,8 @@ registerFighter({
       description: 'Быстрый тяжёлый удар открытой ладонью. Против лёгких бойцов с учётом роста урон повышен на 25%. Завершает связку рывок → вертуха, если быстро ввести команду.',
       move: { pose: 'coach-slap', startup: .155, active: .10, recovery: .31, reach: 109,
         height: 120, band: 28, damage: 15, force: 230, potSlap: true, cooldown: 1.3 } },
-    { name: 'Настя не даёт', input: ['down','down','highKick'],
-      description: 'Невидимая рука вырывает наушники. На 4 с повышаются урон на 18% и скорость ходьбы на 10%. Пацанский заряд недоступен 5,5 с.',
+    { name: 'Без музыки злее', input: ['down','down','highKick'],
+      description: 'Наушники слетают, и Потеха переходит в режим ярости. На 4 с повышаются урон на 18% и скорость ходьбы на 10%. Пацанский заряд недоступен 5,5 с.',
       move: { pose: 'headphones', startup: .34, active: .12, recovery: .24, spawn: 'potBan', cooldown: 8.5 } }
   ],
   combos: [
@@ -86,7 +86,7 @@ registerFighter({
     {name:'За ириску',kind:'Brutality',input:['down','back','lowKick'],
       description:'Провоцирует соперника, резко разворачивается, наносит серию вертух и достаёт ириску.',
       duration:3.25,beats:[[.31,'heavy'],[.47,'potKickWhoosh'],[.63,'heavy'],[.83,'pick']],animation:'potBrutality'},
-    {name:'Только Насте не говорите',kind:'Friendship',input:['back','forward','lowKick'],
+    {name:'Ириска на двоих',kind:'Friendship',input:['back','forward','lowKick'],
       description:'Угощает соперника ириской. Оба разворачиваются спиной к камере и шутливо дразнят зрителей.',
       duration:3.5,beats:[[.30,'pick'],[.56,'lock']],animation:'potFriendship'},
     { name: 'Кенгуру КО РЕ ШАМ', kind: 'Animality', input: ['back','back','highPunch'],

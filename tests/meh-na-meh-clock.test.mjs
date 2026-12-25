@@ -144,6 +144,8 @@ test('the arena floor and fighter positions scroll at the same pixel rate throug
       const right = fitArenaPanorama(width, height, worldWidth, aspect, 1 - viewFraction / 2, fit.viewWidth)
       const travel = (worldWidth - fit.viewWidth) * fit.displayWidth / fit.viewWidth
       assert.equal(right.width, left.width)
+      assert.ok(Math.abs(right.offset - left.offset - travel) < 1e-8)
+      assert.ok(left.offset >= 0 && right.offset <= right.width - width + 1e-8)
       assert.ok(Math.abs((right.position - left.position) * (left.width - width) - travel) < 1e-8)
     }
   }

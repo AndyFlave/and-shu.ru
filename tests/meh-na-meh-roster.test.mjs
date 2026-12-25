@@ -61,6 +61,7 @@ test('special effect textures belong only to the fighter whose moves and finishe
       shushun: [...Object.values(wetChildSprites), ouroborosSprite],
       katyukha: [...Object.values(arthurSprites), ragingArthurSprite],
       tanya: [katanaSprite, katanaScabbard],
+      kosyak: Object.values(kegArt),
       eluardo: Object.values(edProps)
     }).map(([id, effects]) => ({
       id,
@@ -70,7 +71,7 @@ test('special effect textures belong only to the fighter whose moves and finishe
         .map(([owner]) => owner))
     }))
   `, context)
-  assert.equal(groups.reduce((sum, group) => sum + group.count, 0), 20)
+  assert.equal(groups.reduce((sum, group) => sum + group.count, 0), 22)
   for (const group of groups) {
     for (const owners of group.owners) assert.deepEqual(Array.from(owners), [group.id])
   }
@@ -425,9 +426,10 @@ test('every fighter from the game entry point has loadable art and a finisher re
     assert.equal(typeof finisher.draw, 'function', fighter.id)
     assert.equal(finisher.name, fighter.finisher.name)
     const options = runInContext('finisherOptions', context)(fighter)
-    assert.deepEqual(Array.from(options, option => option.kind ?? 'Fatality').sort(),
-      ['Animality','Babality','Brutality','Fatality','Friendship'])
-    assert.equal(new Set(options.map(option => option.input.join('|'))).size,5)
+    const kinds = ['Animality','Babality','Brutality','Fatality','Friendship']
+    if (fighter.id === 'kosyak') kinds.push('Fatality')
+    assert.deepEqual(Array.from(options, option => option.kind ?? 'Fatality').sort(), kinds.sort())
+    assert.equal(new Set(options.map(option => option.input.join('|'))).size, kinds.length)
     assert.ok(options.every(option => typeof option.draw === 'function'))
     for (const sprite of Object.values(animalSprites.get(fighter.id))) {
       assert.ok(existsSync(new URL(sprite.src, gameRoot)), 'Missing Animality sprite: '+sprite.src)
@@ -452,17 +454,17 @@ test('Potekha memory wipe clears temporary buffs and prevents meter gain for one
   const result = runInContext(`
     let combatTime = 0;
     const model = fighterRoster.find(fighter=>fighter.id==='kosyak');
-    const target = {model, drunk:createDrunkState(model), rageCharge:60, rageUntil:3, teaUntil:4, potRageUntil:2, potTauntUntil:2};
-    changeDrunkMeter(target,90);
-    target.drunk.furyUntil=3;
+    const target = {model, bar:createBarState(model), beer:90, hp:125, rageCharge:60, rageUntil:3, teaUntil:4, potRageUntil:2, potTauntUntil:2};
+    const host = { bar:createBarState(model) };
+    target.bar.furyUntil=3;
     potForget(target);
-    const wiped={meter:target.drunk.meter,fury:kosyakFury(target),tea:edTeaActive(target),rage:potRageActive(target),
-      taunt:potTauntActive(target),charge:target.rageCharge,canDrink:potAbilityAvailable(target,model.abilities.at(-1).move)};
-    changeDrunkMeter(target,30);
-    const locked=target.drunk.meter;
+    const wiped={meter:target.beer,fury:kosyakFury(target),tea:edTeaActive(target),rage:potRageActive(target),
+      taunt:potTauntActive(target),charge:target.rageCharge,canDrink:potAbilityAvailable(target,model.abilities.find(a=>a.move.spawn==="kosyakShout").move)};
+    kosyakHitEffects(target,host,{beer:30});
+    const locked=target.beer;
     combatTime=1;
-    changeDrunkMeter(target,30);
-    JSON.stringify({wiped,locked,restored:target.drunk.meter,canDrink:potAbilityAvailable(target,model.abilities.at(-1).move)});
+    kosyakHitEffects(target,host,{beer:30});
+    JSON.stringify({wiped,locked,restored:target.beer,canDrink:potAbilityAvailable(target,model.abilities.find(a=>a.move.spawn==="kosyakShout").move)});
   `, context)
   assert.deepEqual(JSON.parse(result),{wiped:{meter:0,fury:false,tea:false,rage:false,taunt:false,charge:0,canDrink:false},
     locked:0,restored:30,canDrink:true})
@@ -576,35 +578,41 @@ test('Eluardo bike obstacle hits once after its warning and EX rope ticks expire
   assert.deepEqual(JSON.parse(result),{before:0,hits:[5,2,2,2],touched:true,expired:true})
 })
 
-test('Kosyak variants, meter spending and airborne bottle follow-up use the same combat state', () => {
+test('Kosyak serves beer to the opponent, keeps his own meter clear and can follow up in the air', () => {
   const context = loadCombat()
   const result = runInContext(`
     let combatTime = 0;
-    Math.random = () => .5;
+    const effects = [];
+    const showLines = () => {};
+    const playSound = () => {};
     const model = fighterRoster.find(fighter => fighter.id === 'kosyak');
-    const fighter = { model, drunk: createDrunkState(model), jumping: true, airSpent: true };
-    const sober = kosyakPower(fighter);
-    changeDrunkMeter(fighter, 90);
-    const high = kosyakPower(fighter);
-    const burn = model.abilities.find(ability => ability.move.meterCost).move;
-    fighter.drunk.airBottles = 1;
-    const second = kosyakCanAirBottle(fighter, burn);
-    changeDrunkMeter(fighter, -burn.meterCost);
-    JSON.stringify({ initial: model.drunkVariants.map((_, index) => createDrunkState(model,index).meter),
-      sober, high, second, meter: fighter.drunk.meter, buff: fighter.drunk.buff,
-      options: finisherOptions(model).map(option => [option.name, typeof option.draw]) })
+    const host = {model, bar:createBarState(model), beer:0, hp:125, jumping:true, airSpent:true, x:400, y:floor-80};
+    const guest = {model:fighterRoster[0], hp:125, beer:0};
+    const [first, second] = model.abilities.map(ability => ability.move);
+    const before = kosyakCanAirBottle(host, second);
+    kosyakStartAttack(host, first);
+    const after = kosyakCanAirBottle(host, second);
+    kosyakHitEffects(guest,host,first);
+    kosyakHitEffects(guest,host,second);
+    const meter = guest.beer;
+    const speed = kosyakSpeed(guest);
+    kosyakHitEffects(guest,host,{beer:40});
+    const fury = kosyakFury(host);
+    const full = guest.beer;
+    combatTime = 6;
+    advanceKosyakState(guest);
+    JSON.stringify({before,after,meter,speed,fury,full,expired:guest.beer,host:host.beer,hp:host.hp,
+      bursts:effects.filter(effect => effect.rageBurst).length,
+      options:finisherOptions(model).map(option => [option.name,typeof option.draw])})
   `, context)
   const checks = JSON.parse(result)
-  assert.deepEqual(checks.initial, [12, 65, 18])
-  assert.ok(checks.high > checks.sober)
-  assert.equal(checks.second, true)
-  assert.equal(checks.meter, 65)
-  assert.equal(checks.buff, null)
-  assert.equal(checks.options.length, 5)
+  assert.deepEqual(checks, {before:false,after:true,meter:60,speed:.88,fury:true,full:100,expired:0,host:0,hp:125,bursts:1,
+    options:checks.options})
+  assert.equal(checks.options.length, 6)
   assert.ok(checks.options.every(([, draw]) => draw === 'function'))
 })
 
-test('Kosyak shout requires a provocation, armor absorbs once and low attacks are resisted only in a puddle', () => {
+test('Kosyak shout requires a provocation and armor absorbs one normal hit during fury', () => {
   const context = loadCombat()
   const result = runInContext(`
     let combatTime = 1;
@@ -612,28 +620,20 @@ test('Kosyak shout requires a provocation, armor absorbs once and low attacks ar
     const showLines = () => {};
     const playSound = () => {};
     const model = fighterRoster.find(fighter => fighter.id === 'kosyak');
-    const fighter = { index:0, model, hp:125, x:400, y:floor, strike:{}, drunk:createDrunkState(model,2) };
-    const rival = { model:fighterRoster[0] };
-    const strike = { move:{spawn:'kosyakShout'} };
+    const fighter = {index:0,model,hp:125,x:400,y:floor,strike:{},bar:createBarState(model,2)};
+    const rival = {model:fighterRoster[0]};
+    const strike = {move:{spawn:'kosyakShout'}};
     kosyakAbilityEffect(fighter,strike,rival);
     const neutral = kosyakFury(fighter);
     rival.strike = {move:{provocation:true}};
     kosyakAbilityEffect(fighter,strike,rival);
     const fury = kosyakFury(fighter);
-    changeDrunkMeter(fighter,100);
     const first = kosyakArmor(fighter,{damage:5},false);
     const second = kosyakArmor(fighter,{damage:5},false);
-    const regular = kosyakIncomingDamage(fighter,{level:'low'});
-    fighter.downed = .8;fighter.drunk.puddleUntil = combatTime+.8;
-    const puddle = kosyakIncomingDamage(fighter,{level:'low'});
-    JSON.stringify({neutral,fury,first,second,regular,puddle})
+    combatTime = 6;
+    JSON.stringify({neutral,fury,first,second,expired:kosyakFury(fighter)})
   `, context)
-  const checks = JSON.parse(result)
-  assert.equal(checks.neutral, false)
-  assert.equal(checks.fury, true)
-  assert.equal(checks.first, true)
-  assert.equal(checks.second, false)
-  assert.ok(checks.puddle < checks.regular * .2)
+  assert.deepEqual(JSON.parse(result),{neutral:false,fury:true,first:true,second:false,expired:false})
 })
 
 test('a drunken mishap is accounted for as the fighter’s self damage', () => {
@@ -943,6 +943,85 @@ test('a combo buffers the next input until the first impact has had time to read
     JSON.stringify([held, fighter.strike.depth, fighter.buffer.length]);
   `, context)
   assert.deepEqual(JSON.parse(result), [true, 2, 0])
+})
+
+test('hit pauses stay short during a series and preserve the heavier final impact', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    const combatTime = 0, effects = [];
+    const stageBounds = {left:44,right:1056};
+    const playSound = () => {}, playFighterReaction = () => {}, showLines = () => {};
+    let hitStop = 0;
+    const source = {index:0, model:fighterRoster[5], x:400, y:floor, vy:0, hp:125, face:1};
+    const pause = (move, routes, guard=false) => {
+      hitStop = 0;
+      const target = {index:1, model:fighterRoster[0], x:510, y:floor, vy:0, hp:125, face:-1, guard, buffer:[]};
+      const strike = {routes, depth:1, dealt:0, elapsed:.2};
+      applyHit({target, source, move, strike, face:1});
+      return hitStop * combatStepRate;
+    };
+    const kick = source.model.moves.highKick;
+    const routes = [source.model.combos.at(-1)];
+    JSON.stringify([pause(kick, routes), pause({...kick,finisher:5}, []), pause(kick, [], true),
+      pause(source.model.moves.highPunch, [])]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [2, 6, 2, 3])
+})
+
+test('Sanya can cross at contact distance and answer with a faster wave, except at the wall', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    const stageBounds = {left:44, right:1056};
+    const effects = [];
+    const playSound = () => {};
+    const model = fighterRoster.find(fighter => fighter.id === 'sanya');
+    const blink = model.abilities.find(ability => ability.move.spawn === 'blink').move;
+    const wave = model.abilities.find(ability => ability.move.visual === 'feedback').move;
+    const run = (face, wall) => {
+      combatTime = 0;
+      const target = {model:fighterRoster[0], x:wall ? (face > 0 ? stageBounds.right : stageBounds.left) : 550, y:floor, vy:0};
+      const actor = {index:0, model, x:550, y:floor, vy:0, face};
+      const fightersAtContact = bodyGap(actor, target);
+      actor.x = target.x - face * fightersAtContact;
+      fighters = [actor,target];
+      blinkFighter(actor,{move:blink, face});
+      const fast = prepareAbility(actor,wave).startup;
+      combatTime = 1;
+      return [actor.face, Math.abs(actor.x-target.x) >= fightersAtContact, fast, prepareAbility(actor,wave).startup];
+    };
+    let fighters;
+    JSON.stringify([run(1,false),run(-1,false),run(1,true),run(-1,true)]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [
+    [-1,true,.13,.26], [1,true,.13,.26], [1,true,.13,.26], [-1,true,.13,.26]
+  ])
+})
+
+test('Sanya’s second voice fires once from the marked side and expires after four seconds', () => {
+  const context = loadCombat()
+  const result = runInContext(`
+    let combatTime = 0;
+    const projectiles = [];
+    const playSound = () => {};
+    const model = fighterRoster.find(fighter => fighter.id === 'sanya');
+    const ability = model.abilities.find(ability => ability.move.spawn === 'sanyaRewind');
+    const actor = {index:0, model, face:1, x:400, cooldowns:new Map()};
+    const target = {x:550};
+    rewindSanya(actor, {ability}, target);
+    actor.x = 700;
+    actor.face = -1;
+    echoSanya(actor, target);
+    echoSanya(actor, target);
+    const shot = projectiles[0];
+    const fired = [shot.echoX, shot.face, shot.delay, actor.cooldowns.get(ability), actor.sanyaMark];
+    combatTime = 6;
+    rewindSanya(actor, {ability}, target);
+    combatTime = 10;
+    echoSanya(actor, target);
+    JSON.stringify([fired, projectiles.length]);
+  `, context)
+  assert.deepEqual(JSON.parse(result), [[400,1,.34,6,null],1])
 })
 
 test('a confirmed long-range opener steps into the next hit without letting the defender act', () => {
@@ -1283,7 +1362,7 @@ test('a contact pose missing from the canonical art cannot fall back to invisibl
   assert.equal(result,true)
 })
 
-test('contact preparation accounts for linked travel and a self-hit that ends before delivery', () => {
+test('contact preparation accounts for linked travel and a delayed strike', () => {
   const context = loadCombat()
   const result = JSON.parse(runInContext(`
     let combatTime=1;
@@ -1303,7 +1382,7 @@ test('contact preparation accounts for linked travel and a self-hit that ends be
     target.x=fighter.x+standingBodyGap(fighter,target);
     const base={move:{...model.moves.highPunch,startup:.21},face:1,elapsed:0};
     prepareStrikeContact(fighter,target,base);
-    fighter.drunk={mishapUntil:combatTime+.105};
+    fighter.bar=createBarState(model);
     const delayed={move:base.move,face:1,elapsed:0};
     prepareStrikeContact(fighter,target,delayed);
     JSON.stringify({linked:link.contactStep>0,regular:base.contactStep,delayed:delayed.contactStep});

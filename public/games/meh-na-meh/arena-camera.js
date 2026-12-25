@@ -36,7 +36,7 @@ function fitArenaPanorama(width, height, worldWidth, imageAspect, cameraCenter, 
   const travel = imageWidth - width;
   // The floor and fighters must move by the same screen distance when the camera pans.
   const offset = Math.min(travel, Math.max(0, travel / 2 + (cameraCenter - .5) * worldWidth * scale));
-  return { width: imageWidth, position: travel > 0 ? offset / travel : .5 };
+  return { width: imageWidth, offset, position: travel > 0 ? offset / travel : .5 };
 }
 
 function arenaWorldWidth(arena, viewportWidth) {

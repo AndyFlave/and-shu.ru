@@ -1,6 +1,7 @@
 'use strict';
 
 const commandWindow = .64;
+const sanyaSmokeRadius = 96;
 const attackBufferWindow = .125;
 const comboBufferWindow = .80;
 const gravity = 1540;
@@ -303,7 +304,8 @@ function recordCombatInput(fighter, input) {
 function startStrike(fighter, move, { routes = [], combo, depth = 1, dealt = 0, ability, key = move.pose } = {}) {
   const previous = fighter.strike;
   const contactStepFrom = previous?.contactStep || previous?.contactStepFrom ? contactStepOffset(previous) * fighter.face : 0;
-  move = edStartMove(fighter, kosyakStartAttack(fighter, move, depth));
+  kosyakStartAttack(fighter, move);
+  move = edStartMove(fighter, move);
   if (move.provocation) fighter.provocationUntil = combatTime + move.startup + move.active + .35;
   const raging = rageActive(fighter);
   if (raging && move.spawn === 'anchor') move = { ...move, startup: .20, recovery: .24 };
@@ -339,12 +341,8 @@ function startBufferedStrike(fighter, other) {
     discardComboBuffer(fighter);
     return;
   }
-  if (attack.ability && !kosyakCanPay(fighter, attack.ability.move)) {
-    showLines([[fighter.index, 'Не хватает опьянения']], .7);
-    return;
-  }
   if (attack.ability && !potAbilityAvailable(fighter, attack.ability.move)) {
-    showLines([[fighter.index, potMemoryActive(fighter) ? 'Провал памяти' : 'Настя не даёт']], .78);
+    showLines([[fighter.index, potMemoryActive(fighter) ? 'Провал памяти' : 'Без музыки злее']], .78);
     return;
   }
   if (attack.ability?.move.staminaCost > fighter.stamina) {
@@ -395,7 +393,8 @@ function startBufferedStrike(fighter, other) {
         showLines([[fighter.index, rageActive(fighter) ? 'Ярость уже активна' : 'Ярость ещё не накоплена']], .75);
         return;
       }
-      const move = edPrepareAbility(fighter, attack.ability.move);
+      const move = prepareAbility(fighter, attack.ability.move);
+      if (move.visual === 'feedback') fighter.sanyaEchoUntil = 0;
       if (move.respectRush && other.guard) {
         fighter.cooldowns.set(attack.ability, combatTime + .8);
         showLines([[other.index, 'Алексей Николаевич, понял.']], .95);
@@ -408,7 +407,7 @@ function startBufferedStrike(fighter, other) {
       if (move.spawn === 'wetAnchor') {
         fighter.strike.wetAnchorAim = { origin: other.x, side: -other.face, fastOffset: 0, escaped: false };
       }
-      if (move.spawn === 'portal') fighter.strike.portalX = other.x;
+      if (move.spawn === 'portal' || move.spawn === 'kosyakGeyser') fighter.strike.portalX = other.x;
     } else if (attack.down) {
       fighter.crouch = true;
       const key = crouchMoves[attack.key];
@@ -478,11 +477,6 @@ function tryCombo(fighter) {
     move.active = .105;
     move.recovery = .27;
   }
-  if (!kosyakCanPay(fighter, move)) {
-    closeCombo(strike);
-    showLines([[fighter.index, 'Не хватает опьянения']], .7);
-    return;
-  }
   if (move.pose === 'trip' || move.pose === 'sweep') move.level = 'low';
   if (finish) {
     move.finisher = depth;
@@ -498,8 +492,14 @@ function tryCombo(fighter) {
     const gap = standingBodyGap(fighter, target);
     move.travel = Math.max(move.travel, (targetX - fighter.x) * strike.face - gap);
   }
-  const reserve = finish ? (finish.finish.swampFollowUp ? swampFollowUpDamage : 0) : Math.min(...routes.map(route =>
-    (route.input.length - depth + 1) * 3 + (route.finish.swampFollowUp ? swampFollowUpDamage : 0)));
+  const reserve = finish ? (finish.finish.swampFollowUp ? swampFollowUpDamage : 0) : Math.min(...routes.map(route => {
+    const remaining = route.input.length - depth;
+    if (route.finish.beerBurst) {
+      const hook = Math.round(route.finish.damage * seriesScale[route.input.length - 1]);
+      return (remaining - 1) * 3 + hook + beerBurstDamage;
+    }
+    return (remaining + 1) * 3 + (route.finish.swampFollowUp ? swampFollowUpDamage : 0);
+  }));
   const damageLimit = finish?.damageLimit ?? Math.max(...routes.map(route => route.damageLimit ?? maxSeriesDamage));
   move.seriesDamageLimit = Math.max(0, roundHealth(damageLimit - reserve - strike.dealt / damageScale));
   move.damage = clamp(Math.round(move.damage * seriesScale[depth - 1]), 0, move.seriesDamageLimit);
@@ -917,10 +917,6 @@ function prepareStrikeContact(fighter, other, strike) {
   }
   if (linked) active.comboTarget = rival;
   if (!closeMeleePosition(source, rival, active)) return;
-  // The self-hit animation ends before the delayed strike becomes active.
-  if (source.drunk?.mishapUntil && source.drunk.mishapUntil <= combatTime + untilContact) {
-    source = { ...source, drunk: { ...source.drunk, mishapUntil: 0 } };
-  }
   const attack = limbHitbox(source, active);
   if (!attack) return;
   const target = hurtbox(rival);
@@ -991,7 +987,7 @@ function meleeMissReason(fighter, other, strike, attack, target) {
   const { move, face } = strike;
   if (move.airOnly && grounded(fighter)) return 'Боец приземлился';
   if (move.swampDive && (!fighter.jumping || fighter.vy <= 0)) return 'Наскок ещё не пошёл вниз';
-  if (other.downed && !move.hitsProne && !kosyakInPuddle(other)) return 'Соперник упал';
+  if (other.downed && !move.hitsProne) return 'Соперник упал';
   if ((move.groundOnly || move.throw) && !grounded(other)) return 'Соперник в воздухе';
   if (move.edGrapple === 'wedding' && other.crouch && !other.stun) return 'Соперник пригнулся';
   if (move.throw && other.backstep > 0) return 'Соперник отскочил';
@@ -1297,7 +1293,7 @@ function jumpBodyGap(jumper, opponent, groundGap) {
 
 function proneRiseProgress(fighter) {
   if (!fighter.model.reactionPivots || !fighter.hp || !fighter.downed || fighter.proneLanding > 0 ||
-      !grounded(fighter) || fighter.throwFrame || kosyakInPuddle(fighter)) return 0;
+      !grounded(fighter) || fighter.throwFrame) return 0;
   return easeGrapple(1 - fighter.downed / proneRiseWindow);
 }
 
@@ -1354,11 +1350,20 @@ function blinkFighter(fighter, strike) {
   const gap = bodyGap(fighter, other);
   const room = face > 0 ? stageBounds.right - fighter.x : fighter.x - stageBounds.left;
   let travel = Math.min(move.distance, room);
-  if (distance >= 0 && travel > distance - gap && travel < distance + gap) {
+  if (distance >= 0 && distance <= move.distance && room >= distance + gap) {
+    travel = distance + gap;
+  } else if (distance >= 0 && travel > distance - gap && travel < distance + gap) {
     travel = Math.max(0, distance - gap);
   }
+  if (fighter.model.id === 'sanya') fighter.sanyaEchoUntil = combatTime + 1;
+  blinkTo(fighter, strike, fighter.x + face * travel);
+}
+
+function blinkTo(fighter, strike, destination) {
+  const other = fighters[1 - fighter.index];
   const from = fighter.x;
-  fighter.x += face * travel;
+  const face = fighter.face;
+  fighter.x = destination;
   fighter.lastX = fighter.x;
   fighter.face = other.x >= fighter.x ? 1 : -1;
   strike.face = fighter.face;
@@ -1367,16 +1372,21 @@ function blinkFighter(fighter, strike) {
   playSound('blink');
 }
 
-function returnFromWetRitual(fighter, other) {
-  const ritual = fighter.wetRitual;
-  if (!ritual) return;
-  const x = clamp(ritual.lastX ?? fighter.x, stageBounds.left, stageBounds.right);
+function clearReturnPosition(fighter, other, position) {
+  const x = clamp(position, stageBounds.left, stageBounds.right);
   const gap = standingBodyGap(fighter, other);
   const side = Math.sign(x - other.x) || -fighter.face;
   const near = other.x + side * gap;
   const far = other.x - side * gap;
   const clear = near >= stageBounds.left && near <= stageBounds.right ? near : clamp(far, stageBounds.left, stageBounds.right);
-  fighter.x = fighter.lastX = Math.abs(x - other.x) >= gap ? x : clear;
+  return Math.abs(x - other.x) >= gap ? x : clear;
+}
+
+function returnFromWetRitual(fighter, other) {
+  const ritual = fighter.wetRitual;
+  if (!ritual) return;
+  const x = clamp(ritual.lastX ?? fighter.x, stageBounds.left, stageBounds.right);
+  fighter.x = fighter.lastX = clearReturnPosition(fighter, other, x);
   fighter.face = other.x >= fighter.x ? 1 : -1;
   fighter.wetRitual = null;
   fighter.wetReturnAt = combatTime;
@@ -1385,6 +1395,44 @@ function returnFromWetRitual(fighter, other) {
   }
   effects.push({ x: fighter.x, y: floor, life: .72, wetPool: true });
   playSound('mire');
+}
+
+function prepareAbility(fighter, move) {
+  if (move.visual === 'feedback' && fighter.sanyaEchoUntil > combatTime) {
+    return { ...move, startup: move.startup / 2 };
+  }
+  return edPrepareAbility(fighter, move);
+}
+
+function inSanyaSmoke(fighter) {
+  return fighter.sanyaSmoke?.until > combatTime && Math.abs(fighter.x - fighter.sanyaSmoke.x) <= sanyaSmokeRadius;
+}
+
+function rewindSanya(fighter, strike, other) {
+  const mark = fighter.sanyaMark;
+  if (!mark || mark.until <= combatTime) {
+    fighter.sanyaMark = { x: fighter.x, face: fighter.face, until: combatTime + 4, ability: strike.ability };
+    playSound('bell');
+    return;
+  }
+  fighter.sanyaMark = null;
+  fighter.cooldowns.set(strike.ability, combatTime + 6);
+  const destination = clampFighterTravel(mark.x, other.x, stageBounds);
+  blinkTo(fighter, strike, clearReturnPosition(fighter, other, destination));
+}
+
+function echoSanya(fighter, other) {
+  const mark = fighter.sanyaMark;
+  if (!mark || mark.until <= combatTime) return;
+  fighter.sanyaMark = null;
+  fighter.cooldowns.set(mark.ability, combatTime + 6);
+  const face = Math.sign(other.x - mark.x) || mark.face;
+  const x = mark.x + face * 55;
+  const y = floor - 105 * fighterScale;
+  const move = { visual: 'bass', projectile: 680, projectileBand: 16, level: 'mid', damage: 7, force: 135, chip: 0 };
+  const attempt = battleTelemetry.attempt(fighter, 'sanya:echo', '1722 · Второй голос');
+  projectiles.push({ owner: fighter.index, x, start: x, end: mark.x + face * 215, y, releaseY: y, face, move,
+    color: '#ffc080', attempt, elapsed: 0, delay: .34, echoX: mark.x, micY: floor - 185 });
 }
 
 function abilityEffect(fighter, strike, other) {
@@ -1427,12 +1475,29 @@ function abilityEffect(fighter, strike, other) {
     const useEdge = move.projectileToEdge || move.lob;
     const release = move.pose === 'katana-throw' ? katanaReleasePoint(fighter) :
       move.visual === 'swamp-spit' ? posePoint(fighter, [.658, .124]) :
-      move.visual === 'wood' ? posePoint(fighter, [.78, .43]) : null;
+      move.visual === 'wood' ? posePoint(fighter, [.78, .43]) :
+      move.visual === 'bass' ? posePoint(fighter, [.71, .21]) : null;
     const origin = release?.x ?? x;
     const start = useEdge ? clamp(origin, arenaBounds.left, arenaBounds.right) : origin;
     const end = useEdge ? (face > 0 ? arenaBounds.right : arenaBounds.left) : x + face * (move.projectileRange ?? arenaViewport.width);
-    const y = release?.y ?? fighter.y - move.projectileHeight * fighterScale;
-    projectiles.push({ owner, x: start, start, end, releaseY: y, y, face, move, color, launched: false, attempt, elapsed: 0 });
+    const y = move.visual === 'bass' ? fighter.y - move.projectileHeight * fighterScale :
+      release?.y ?? fighter.y - move.projectileHeight * fighterScale;
+    const amplified = move.visual === 'bass' && inSanyaSmoke(fighter);
+    if (move.visual === 'bass') {
+      echoSanya(fighter, other);
+      if (amplified) {
+        effects.push({ x: fighter.sanyaSmoke.x, y: floor, face, life: .32, smokeDraw: fighter.sanyaSmoke });
+        fighter.sanyaSmoke = null;
+      }
+    }
+    const shotMove = amplified ? { ...move, damage: move.damage + 5, launch: 360 } : move;
+    projectiles.push({ owner, x: start, start, end, releaseY: y, y, face, move: shotMove, color, launched: false, attempt,
+      elapsed: 0, micY: move.visual === 'bass' ? release?.y : undefined });
+  } else if (move.spawn === 'sanyaSmoke') {
+    const mouth = posePoint(fighter, [.65, .125]) ?? { x: fighter.x + face * 20, y: fighter.y - 202 };
+    fighter.sanyaSmoke = { x: fighter.x, face, mouth, until: combatTime + 5 };
+  } else if (move.spawn === 'sanyaRewind') {
+    rewindSanya(fighter, strike, other);
   } else if (move.spawn === 'cloud') {
     playSound('mire');
     hazards.push({ type: 'cloud', owner, x, y: floor, life: 2.48, age: 0, wait: .27, radius: 31, face, color: '#b9cb59', attempt });
@@ -1604,10 +1669,18 @@ function strikeHit(fighter, other) {
       effects.push({ x: fighter.x + face * 42, y: fighter.y - move.height, face,
         color: fighter.model.spark, life: .24, pulse: true });
     } else if (move.visual === 'feedback') {
+      if (strike.ability) echoSanya(fighter, other);
       playSound('stageFeedback');
-      effects.push({ x: fighter.x + face * 37, y: fighter.y - move.height, face, reach: move.reach - 37,
+      const mic = posePoint(fighter, [.71, .21]);
+      const x = mic?.x ?? fighter.x + face * 55;
+      effects.push({ x, y: mic?.y ?? fighter.y - 185, targetY: fighter.y - move.height * fighterScale,
+        face, reach: Math.max(20, move.reach * fighterScale - Math.abs(x - fighter.x)),
         color: fighter.model.spark, life: .27, feedback: true });
-    } else if (move.visual === 'microphone') playSound('micLift');
+    } else if (move.visual === 'microphone') {
+      playSound('micLift');
+      const mic = posePoint(fighter, [.78, .06]);
+      effects.push({ x: mic?.x ?? fighter.x + face * 66, y: mic?.y ?? fighter.y - move.height, face, life: .27, micSweep: true });
+    }
     else if (move.pose === 'katana-slash') playSound('katana');
     else if (move.visual === 'bottle') playSound('heavy');
     else if (move.visual === 'spine') playSound('shag');
@@ -1692,9 +1765,9 @@ function flyProjectiles(dt, hits) {
     }
     if (!shot.launched) {
       shot.launched = true;
-      playSound(shot.move.visual === 'swamp-spit' ? 'swampSpit' :
+      playSound(shot.move.visual === 'bass' ? 'bass' : shot.move.visual === 'swamp-spit' ? 'swampSpit' :
         shot.move.visual === 'katana' ? 'katana' : shot.move.visual === 'rule' ? 'rule' : 'mire');
-      if (shot.move.visual !== 'katana') {
+      if (shot.move.visual !== 'katana' && shot.move.visual !== 'bass') {
         effects.push({ x: shot.x, y: shot.y, color: shot.color, face: shot.face, life: .22, pulse: true });
       }
     }
@@ -1727,6 +1800,9 @@ function flyProjectiles(dt, hits) {
     }
     hits.push({ target, move: shot.move, face: shot.face, ...contact,
       color: shot.color, attempt: shot.attempt, owner: shot.owner, source: shot.source, strike: shot.strike });
+    if (shot.move.visual === 'bass') {
+      effects.push({ ...contact, face: shot.face, life: .24, bassImpact: true, color: shot.color });
+    }
     shot.touched = true;
     return Boolean(shot.move.projectileToEdge && travelling);
   });
@@ -1889,7 +1965,7 @@ function movePortal(portal, target, dt, hits) {
   const contact = hurtboxContact(hurtbox(target), portalBounds(portal.x, portal.radius));
   if (!contact) return;
   portal.touched = true;
-  hits.push({ target, move: portalHit, face: portal.face, ...contact, color: portal.color, attempt: portal.attempt, owner: portal.owner });
+  hits.push({ target, move: portal.hit ?? portalHit, face: portal.face, ...contact, color: portal.color, attempt: portal.attempt, owner: portal.owner });
 }
 
 function moveWetAnchor(hazard, target, dt) {
@@ -1948,7 +2024,6 @@ function flyHazards(dt, hits) {
       return (hazard.life > 0 && moveWetChild(hazard, target, dt, hits)) || burstWetChild(hazard);
     }
     if (hazard.type === 'wetAnchor') return moveWetAnchor(hazard, target, dt);
-    if (hazard.type === 'beerPuddle') return moveBeerPuddle(hazard, target, dt, hits);
     if (hazard.type === 'barBike') return moveBikeObstacle(hazard, target, dt, hits);
     if (hazard.life <= 0) return false;
     if (hazard.type === 'hiccup') {
@@ -2000,7 +2075,7 @@ function resolveCombatHits(hits) {
 }
 
 function applyHit({ target, move, face, x, y, color, source, strike, released, owner, thread, attempt = strike?.attempt }) {
-  const proneDamage = target.downed && (move.hitsProne || kosyakInPuddle(target));
+  const proneDamage = target.downed && move.hitsProne;
   if ((activeThrow && !released) || !target.hp || target.wetRitual || (target.downed && !move.damageOnly && !proneDamage)) return;
   const katana = move.visual === 'katana';
   const pushOnly = move.pushDistance !== undefined;
@@ -2029,11 +2104,14 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
   const heavy = isHeavyStrike(move);
   if (strike) strike.contactResult = guarded ? 'Блок' : 'Попадание';
   const attacker = source ?? (owner === undefined ? null : fighters[owner]);
+  if (!guarded && move.beerBurst && target.beer >= beerBurstCost) {
+    move = { ...move, damage: move.damage + beerBurstDamage, lightDisorientation: .5 };
+  }
   const multiplier = move.fixedDamage ? 1 :
     (rageActive(attacker) ? attacker.rageMove.damageMultiplier : 1) * kosyakPower(attacker) * edPower(attacker) * potPower(attacker, move, target);
   const baseDamage = guarded ? (move.chip ?? (move.projectile ? 2 : 0)) :
     Math.min(move.seriesDamageLimit ?? Infinity, Math.round(move.damage * multiplier));
-  const damage = roundHealth(baseDamage * damageScale * kosyakIncomingDamage(target, move) * potIncomingDamage(target, move));
+  const damage = roundHealth(baseDamage * damageScale * potIncomingDamage(target, move));
   const before = target.hp;
   const minimumHp = guarded || pushOnly || move.nonlethal ? Math.min(before, 1) : 0;
   if (!target.invulnerable) target.hp = roundHealth(Math.max(minimumHp, before - damage));
@@ -2057,13 +2135,12 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
       strike.routes = [];
     }
     battleTelemetry.contact(target, attempt, strike, 'hit', dealt, before, hpAfterDamage, face);
-    changeDrunkMeter(target, dealt * .45);
-    changeDrunkMeter(attacker, dealt * .26);
+    if (!guarded && !move.fixedDamage && dealt) kosyakHitEffects(target, attacker, move, strike);
     return;
   }
   if (move.damageOnly || move.gentle || proneDamage) {
     battleTelemetry.contact(target, attempt, strike, guarded ? 'block' : 'hit', dealt, before, hpAfterDamage, face);
-    if (!guarded && !move.fixedDamage && dealt) kosyakHitEffects(target, attacker, move, strike, attempt, face, dealt);
+    if (!guarded && !move.fixedDamage && dealt) kosyakHitEffects(target, attacker, move, strike);
     if (strike?.spitAt !== undefined) battleTelemetry.finishSeries(strike, source.index);
     if (dealt && target.hp && !restored && target.downed && grounded(target)) {
       const budget = target.proneExtensionLeft ?? 0;
@@ -2114,7 +2191,7 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     }
   }
   battleTelemetry.contact(target, attempt, strike, guarded ? 'block' : 'hit', dealt, before, hpAfterDamage, face);
-  if (!guarded && !move.fixedDamage && dealt) kosyakHitEffects(target, attacker, move, strike, attempt, face, dealt);
+  if (!guarded && !move.fixedDamage && dealt) kosyakHitEffects(target, attacker, move, strike);
   if (!guarded && !restored && target.hp && move.visual === 'swamp-spit') {
     target.swampPoison = { owner, attempt, face, next: combatTime + .34, ticks: move.poisonTicks ?? 2 };
   }
@@ -2185,7 +2262,9 @@ function applyHit({ target, move, face, x, y, color, source, strike, released, o
     if (katana) {
       if (!move.projectile && !guarded) hitStop = Math.max(hitStop, .025);
     } else {
-      hitStop = Math.max(hitStop, guarded || move.visual === 'hiccup' ? .028 : heavy ? .087 : .052);
+      const linking = strike?.connected && strike.routes.length > 0;
+      const pauseTicks = guarded || move.visual === 'hiccup' || linking ? 2 : heavy ? 6 : 3;
+      hitStop = Math.max(hitStop, pauseTicks / combatStepRate);
     }
   }
   if (thread && !guarded && target.hp && !target.anchorBind) {

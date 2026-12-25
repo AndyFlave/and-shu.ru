@@ -54,7 +54,7 @@ const padSlots = [null, null];
 const previousPads = new Map();
 const element = id => document.getElementById(id);
 const view = {
-  stage: canvas.parentElement, arenaName: element('arena-name'),
+  stage: canvas.parentElement, panorama: document.querySelector('.arena-panorama'), arenaName: element('arena-name'),
   opening: element('opening'), skipOpening: element('opening-skip'),
   veil: element('veil'), subtitle: element('subtitle'), title: element('title'), description: element('description'),
   action: element('action'), cue: element('cue'), timer: element('timer'), round: element('round'), wash: element('round-wash'),
@@ -261,11 +261,11 @@ function updateArenaCamera(dt, renderFraction = 1) {
   const width = showingBattle ? worldWidth : arenaWorldWidth(arena, arenaViewport.width);
   const center = showingBattle ? (cameraLeft + renderViewport.width / 2 - arenaBounds.left) / width : .5;
   const panorama = fitArenaPanorama(stageSize.width, stageSize.height, width, arena.backgroundAspect, center, renderViewport.width);
-  const style = view.stage.style;
+  const style = view.panorama.style;
   const size = panorama.width + 'px';
-  const position = panorama.position * 100 + '%';
-  if (style.getPropertyValue('--arena-background-size') !== size) style.setProperty('--arena-background-size', size);
-  if (style.getPropertyValue('--arena-background-x') !== position) style.setProperty('--arena-background-x', position);
+  const position = 'translate3d(' + -panorama.offset + 'px, calc(-1 * var(--floor-position)), 0)';
+  if (style.width !== size) style.width = size;
+  if (style.transform !== position) style.transform = position;
 }
 
 function constrainFighterDistance(previous) {
@@ -316,7 +316,7 @@ function resetArena() {
       crouch: false, guard: false, walking: false, strike: null, buffer: [], commands: [], cooldowns: new Map(),
       stamina: mobilityMax, staminaRegenAt: 0, running: false, exhausted: false,
       rageMove: model.abilities.find(ability => ability.move.spawn === 'rage')?.move,
-      drunk: createDrunkState(model, lineupVariants[index]),
+      bar: createBarState(model, lineupVariants[index]), beer: 0, beerUntil: 0,
       rageCharge: 0, rageUntil: 0, anchorBind: null, swampPoison: null, wetAnchorMark: null, wetAnkleUntil: 0,
       backstepUntil: 0, backstep: 0, throwUntil: 0, escapeUntil: 0, breakoutPending: false, pressure: null
     };
@@ -342,16 +342,14 @@ function fighterPerk(fighter) {
   if (potMemoryActive(fighter)) return 'Провал памяти';
   if (potTauntActive(fighter)) return 'За ириску · контратака';
   if (potRageActive(fighter)) return 'Ярость · ' + (fighter.potRageUntil - combatTime).toFixed(1).replace('.', ',') + ' с · без музыки';
-  if (potMusicBanned(fighter)) return 'Настя не даёт · без музыки';
+  if (potMusicBanned(fighter)) return 'Без музыки злее';
   if (fighter.weddingUntil > combatTime) return 'После свадьбы · замедление';
   if (fighter.edRope) return 'Петля · стянут';
   if (edTeaActive(fighter)) return 'Прозрение · ' + (fighter.teaUntil - combatTime).toFixed(1).replace('.', ',') + ' с';
-  if (fighter.drunk) {
-    const drunk = fighter.drunk;
-    return 'Опьянение ' + Math.round(drunk.meter) + '%' +
-      (kosyakFury(fighter) ? ' · ЯРОСТЬ' : drunk.meter >= drunkThreshold ? ' · В СТЕЛЬКУ' : '') +
-      (drunk.buff ? ' · ' + drunk.buff : '');
-  }
+  if (kosyakFury(fighter)) return 'Мохнатый дебошир';
+  if (fighter.sanyaMark?.until > combatTime) return '1722 · ' + (fighter.sanyaMark.until - combatTime).toFixed(1).replace('.', ',') + ' с';
+  if (inSanyaSmoke(fighter)) return 'Бас усилен';
+  if (fighter.sanyaEchoUntil > combatTime) return 'Обратная связь';
   if (fighter.model.reviveHealth) return revived[fighter.index] ? 'Артефакт использован' :
     'Артефакт · +' + fighter.model.reviveHealth + ' HP';
   if (!fighter.rageMove) return '';
@@ -363,7 +361,7 @@ function fighterPerk(fighter) {
 
 function updateHud() {
   const timer = remaining === Infinity ? '∞' : Math.ceil(remaining);
-  const perks = fighters.map(fighter => [fighterPerk(fighter),
+  const perks = fighters.map(fighter => [fighterPerk(fighter), fighter.beer ? 'Опьянение ' + fighter.beer + '%' : '',
     fighter.arenaHealthBonus ? 'Арена +' + fighter.arenaHealthBonus + ' HP' : ''].filter(Boolean).join(' · '));
   const snapshot = [timer, roundNumber, ...wins, ...fighters.flatMap((fighter, index) => [
     fighter.hp, fighter.invulnerable, Math.round(fighter.stamina), fighter.exhausted, fighter.guard ? (fighter.crouch ? 2 : 1) : 0, perks[index]
@@ -387,8 +385,8 @@ function updateHud() {
     view.hp[index].textContent = fighter.invulnerable ? '∞ HP' : formatHealth(hp) + ' / ' + maxHealth;
     view.stamina[index].style.setProperty('--stamina', fighter.stamina / mobilityMax);
     view.stamina[index].setAttribute('aria-valuenow', Math.round(fighter.stamina));
-    view.drunkMeters[index].hidden = !fighter.drunk;
-    if (fighter.drunk) view.drunkMeters[index].value = fighter.drunk.meter;
+    view.drunkMeters[index].hidden = !fighter.beer;
+    view.drunkMeters[index].value = fighter.beer;
     view.stamina[index].toggleAttribute('data-exhausted', fighter.exhausted);
     view.fatigue[index].hidden = !fighter.exhausted;
     view.guarding[index].hidden = !fighter.guard;
@@ -776,8 +774,6 @@ function renderArena(arena) {
   view.stage.style.setProperty('--arena-background', 'url("assets/' + (arena.background ?? arena.id + '.webp') + '")');
   view.stage.style.setProperty('--arena-background-aspect', String(arena.backgroundAspect));
   view.stage.style.setProperty('--floor-position', (100 * (arena.floorPosition ?? floor / arenaViewport.height)) + '%');
-  view.stage.style.removeProperty('--arena-background-size');
-  view.stage.style.removeProperty('--arena-background-x');
   updateArenaCamera(0);
   view.stage.setAttribute('aria-label', 'Арена «' + arena.name + '»');
   view.arenaName.textContent = arena.name;
@@ -844,6 +840,10 @@ function prepareFighterArt(slot) {
       await queueGameImage(image, packed?.get(gameImageSources.get(image)));
       if (poses.has(image)) await prepareSpriteSilhouette(image);
     }));
+    if (id === 'sanya' && !controller.signal.aborted) {
+      const sprites = fighterSprites.get(id);
+      for (const pose of ['blink', 'idle', 'cast']) prepareEchoFrame(sprites[pose], pose);
+    }
   })().finally(() => {
     if (fighterArtPreparations.get(id) === preparation) fighterArtPreparations.delete(id);
   });
@@ -871,6 +871,7 @@ function releaseUnusedFighterArt(selection = lineup) {
     }
     const idle = fighterSprites.get(id).idle;
     for (const image of images.values()) {
+      echoFrames.delete(image);
       if (image !== idle) releaseGameImage(image);
     }
   }
@@ -969,9 +970,9 @@ function renderVersus() {
     card.querySelector('h3').textContent = fighter.name;
     card.querySelector('.versus-lore').textContent = fighter.lore;
     card.querySelector('blockquote').textContent = '«' + fighter.line + '»';
-    const variant = card.querySelector('.versus-variant');
-    variant.hidden = !fighter.drunkVariants;
-    variant.textContent = fighter.drunkVariants?.[match.variants[index]]?.name ?? '';
+    const subtitle = card.querySelector('.versus-subtitle');
+    subtitle.textContent = fighter.title ?? fighter.barVariants?.[match.variants[index]]?.name ?? '';
+    subtitle.hidden = !subtitle.textContent;
   }
   renderVersusCode();
   renderVersusProgress();
@@ -1045,10 +1046,10 @@ function renderRoster() {
     button.disabled = Boolean(rosterPreparation);
     button.textContent = (index + 1) + 'P · ' + (rosterReady[index] ? '✓ Выбран' : 'Готов');
     const variant = card.querySelector('.roster-variant');
-    variant.hidden = !fighter.drunkVariants;
+    variant.hidden = !fighter.barVariants;
     variant.disabled = rosterReady[index];
-    if (fighter.drunkVariants) {
-      variant.textContent = fighter.drunkVariants[rosterVariants[index]].name + ' · X';
+    if (fighter.barVariants) {
+      variant.textContent = fighter.barVariants[rosterVariants[index]].name + ' · X';
       variant.title = 'Вариант Косяка · Xbox X / ' + keyboardBindingLabel(keymap[index].highKick, false);
     }
   }
@@ -1222,6 +1223,11 @@ function renderGuide(slot, category = guide.section, resetScroll = true) {
   portrait.src = portraitPath(fighter);
   portrait.alt = fighter.name;
   const details = document.createElement('div');
+  if (fighter.title) {
+    const title = document.createElement('h3');
+    title.textContent = fighter.title;
+    details.append(title);
+  }
   const measurements = document.createElement('p');
   measurements.textContent = fighter.heightCm + ' см · ' + fighter.weightKg + ' кг';
   const limbs = document.createElement('p');
@@ -1241,10 +1247,10 @@ function renderGuide(slot, category = guide.section, resetScroll = true) {
       description: 'Короткий удар лбом вблизи. Нажмите кнопку блока один раз.' +
         (rage.headbutt.lightDisorientation ? ' При попадании слегка дезориентирует соперника.' : '') }]]] : []),
     ['Добивания', finisherOptions(fighter).map(finisher=>({ ...finisher, name: (finisher.kind ?? 'Fatality') + ' · ' + finisher.name }))],
-    ...(fighter.drunkVariants ? [['Опьянение', [
-      { name: 'Шкала опьянения', description: 'Глотки и чистые попадания увеличивают шкалу. От 70% — броня при атаке, усиление и случайный бонус. Возможен самоурон. Полторашка вдребезги расходует 35%.' },
-      ...fighter.drunkVariants.map(variant => ({ name: variant.name, description: 'Начальное опьянение ' + variant.initial + '%.' })),
-      { name: 'Воздушная полторашка', description: 'В прыжке выполните Полторашку, затем при достаточном опьянении — Полторашку вдребезги. После падения в лужу можно отменить лежание Полторашкой.' }
+    ...(fighter.barVariants ? [['Правила бара', [
+      { name: 'Бесконечный кран', description: 'Пиво не кончается. Только чистые попадания пивными приёмами наполняют шкалу гостя. Каждые 10% замедляют его на 2%. Через 6 секунд без новой порции эффект проходит.' },
+      { name: 'Мохнатый дебошир', description: 'При заполнении шкалы гостя или удачном ответе на провокацию Косяк получает +20% к урону, +12% к скорости и броню от одного обычного удара во время атаки. Открывается одноимённая серия.' },
+      ...fighter.barVariants
     ]]] : []),
     ...(fighter.reviveHealth ? [['Способность', [{ name: 'Артефакт возрождения',
       description: 'Один раз за матч возвращает ' + fighter.reviveHealth + ' HP после смертельного удара.' }]]] : [])
@@ -1269,6 +1275,19 @@ function renderGuide(slot, category = guide.section, resetScroll = true) {
     lists.append(section);
   }
   guide.content.replaceChildren(profile, lists);
+  if (fighter.guideLore && category === 0) {
+    const story = document.createElement('section');
+    story.className = 'guide-story';
+    const heading = document.createElement('h3');
+    heading.textContent = 'История бойца';
+    story.append(heading);
+    for (const text of fighter.guideLore) {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = text;
+      story.append(paragraph);
+    }
+    guide.content.append(story);
+  }
   if (resetScroll) guide.dialog.scrollTop = 0;
 }
 
@@ -1397,7 +1416,7 @@ function beginCombatRecording(complete) {
   battleTelemetry.beginMatch({
     arena: arenas[arenaSlot].id, startedAt: new Date().toISOString(),
     fighters: lineup.map(slot => fighterRoster[slot].id), roundTarget,
-    variants: lineup.map((slot, index) => fighterRoster[slot].drunkVariants?.[lineupVariants[index]]?.name ?? null)
+    variants: lineup.map((slot, index) => fighterRoster[slot].barVariants?.[lineupVariants[index]]?.name ?? null)
   }, complete);
 }
 
@@ -1476,7 +1495,7 @@ function pickFighter(index, slot) {
 }
 
 function stepRosterVariant(index) {
-  const variants = fighterRoster[rosterCursor[index]].drunkVariants;
+  const variants = fighterRoster[rosterCursor[index]].barVariants;
   if (!variants || rosterReady[index]) return;
   rosterVariants[index] = (rosterVariants[index] + 1) % variants.length;
   playSound('pick');
@@ -1654,7 +1673,7 @@ function tickCombat(dt, inputs) {
   effects = effects.filter(effect => (effect.life -= dt) > 0);
   if (hitStop > 0) {
     battleTelemetry.step(dt, fighters, true);
-    hitStop = Math.max(0, hitStop - dt);
+    hitStop = hitStop > dt + 1e-9 ? hitStop - dt : 0;
     return;
   }
   if (activeThrow) {
@@ -1691,7 +1710,6 @@ function tickCombat(dt, inputs) {
   flyHazards(dt, hits);
   for (const fighter of fighters) {
     advanceSwampPoison(fighter, hits);
-    advanceBottleBleed(fighter, hits);
     advanceEdRope(fighter, hits);
   }
   const strikes = battleTelemetry.round && hits.length ? fighters.map(fighter => fighter.strike) : null;
@@ -1736,6 +1754,7 @@ const soundProfiles = {
   shag: [204, 73, .22, 'triangle', .13], rule: [423, 252, .19, 'sawtooth', .082],
   stone: [320, 171, .26, 'sine', .11], rift: [143, 49, .24, 'sawtooth', .10],
   stageFeedback: [169, 570, .235, 'sawtooth', .096], micLift: [258, 131, .13, 'triangle', .13],
+  bass: [188, 67, .32, 'sawtooth', .085],
   blink: [577, 156, .19, 'triangle', .10],
   finishReady: [128, 83, .46, 'triangle', .19], finishStrike: [306, 73, .48, 'sawtooth', .12],
   revive: [140, 470, .58, 'triangle', .14], bell: [688, 610, .28, 'sine', .15],
@@ -1748,6 +1767,8 @@ const soundProfiles = {
   animalStag: [290, 109, .35, 'sawtooth', .11],
   babyPoof: [245, 740, .32, 'triangle', .12], babyChime: [630, 975, .24, 'sine', .15],
   babyGiggle: [780, 480, .27, 'triangle', .10],
+  kegSplash: [135, 38, .32, 'sawtooth', .09],
+  kegBubble: [115, 370, .13, 'sine', .12],
   potBeatKick: [142, 38, .11, 'sine', .20], potBeatSnare: [390, 105, .09, 'square', .065],
   potForget: [620, 152, .24, 'sine', .11], potSnatch: [405, 86, .24, 'triangle', .11],
   ko: [290, 67, .58, 'triangle', .20], victory: [261, 392, .67, 'sine', .21]
@@ -2079,6 +2100,7 @@ view.fullscreen.addEventListener('click', async () => {
   }
 });
 document.addEventListener('fullscreenchange', () => {
+  resizePresentation(view.stage.getBoundingClientRect());
   const fullscreen = Boolean(document.fullscreenElement);
   view.fullscreen.setAttribute('aria-pressed', String(fullscreen));
   view.fullscreen.textContent = fullscreen ? 'Выйти из полноэкранного режима' : 'Во весь экран';

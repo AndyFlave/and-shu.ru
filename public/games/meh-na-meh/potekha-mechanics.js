@@ -7,7 +7,7 @@ const potCounterRange = 158;
 const potCounterMove = { pose: 'spin-ground-5', potKick: 'ground', startup: .16, active: .115, recovery: .31,
   reach: 145, reachLimb: 'fixed', height: 135, band: 24, damage: 20, force: 290, travel: 34,
   knockdown: true, visual: 'spinKick', finisher: 3 };
-const potSuppressedSpawns = new Set(['rage','edTea','kosyakDrink','kosyakShout','potBan']);
+const potSuppressedSpawns = new Set(['rage','edTea','kosyakShout','potBan']);
 
 function potRageActive(fighter) {
   return Boolean(fighter?.potRageUntil && fighter.potRageUntil > combatTime);
@@ -51,10 +51,8 @@ function potComboAvailable(fighter, route) {
 }
 
 function potForget(target) {
-  if (target.drunk) {
-    changeDrunkMeter(target, -target.drunk.meter);
-    target.drunk.furyUntil = target.drunk.nameUntil = 0;
-  }
+  target.beer = 0;
+  if (target.bar) target.bar.furyUntil = target.bar.nameUntil = 0;
   target.rageCharge = target.rageUntil = target.teaUntil = target.potRageUntil = target.potTauntUntil = 0;
   target.potMemoryUntil = combatTime + 1;
   if (target.reaction?.disoriented && !target.downed && grounded(target)) {

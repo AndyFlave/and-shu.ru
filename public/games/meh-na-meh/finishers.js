@@ -8,6 +8,7 @@ const finisherAnimations = {
   protocol: drawProtocolFinale,
   broadcast: drawBroadcastFinale,
   kosyakFatality: drawKosyakFatality,
+  kosyakKeg: drawKosyakKeg,
   kosyakBrutality: drawKosyakBrutality,
   kosyakFriendship: drawKosyakFriendship,
   edFatality: drawEdFatality,
@@ -312,20 +313,136 @@ function drawKosyakFatality(ctx, scene) {
   }
 }
 
-function drawKosyakBrutality(ctx, scene) {
-  const {winner,loser,time,face,floor}=scene;
-  const fall=finaleEase(finaleBeat(time,.20,.48));
-  if(fall){
-    loser.pose='prone-rest';
-    winner.pose=time<.48?'puddle-fall':'puddle-prone';
-    winner.x+=(loser.x-winner.x)*fall-face*18*fall;
+const kegArt = {
+  barrel: createFighterResource('kosyak', 'assets/kosyak-keg.webp'),
+  push: createFighterResource('kosyak', 'assets/kosyak-keg-push.webp')
+};
+
+function drawKegSplash(ctx, x, surface, time, start, strength) {
+  const age = finaleBeat(time, start, start + .21);
+  if (!age || age === 1) return;
+  ctx.save();
+  ctx.translate(x, surface);
+  ctx.globalAlpha = Math.min(1, (1 - age) * 3);
+  for (let i = 0; i < 38; i++) {
+    const direction = i % 2 ? -1 : 1;
+    const reach = 25 + (i * 43) % 126;
+    const height = 25 + (i * 37) % 115;
+    const px = direction * (18 + reach * age + 9 * Math.sin(i));
+    const py = strength * (age * age * 145 - height * Math.sin(Math.PI * age));
+    const radius = (3 + i % 6) * (1 - age * .55);
+    ellipse(ctx, i % 3 ? '#ffebbd' : '#dc8429', px, py, radius, radius * (1.2 + i % 4 * .2));
+    ellipse(ctx, '#fff8e4', px, py - radius, radius * .55, radius * .45);
   }
-  ellipse(ctx,'#9b682d99',loser.x,floor,92*fall+4,10*fall+2);
-  drawFinaleDuel(ctx,scene);
-  if(time>.54&&time<.88){
-    ctx.fillStyle='#d6a64c';ctx.globalAlpha=.6;
-    for(let i=0;i<8;i++)ellipse(ctx,'#d6a64c',loser.x+(i-4)*12,floor-7-(i%3)*Math.sin(time*23)*4,4,2);
-    ctx.globalAlpha=1;
+  ctx.restore();
+}
+
+function drawKegGuest(ctx, loser, face, time, x, surface) {
+  const sprites = fighterSprites.get(loser.fighter.model.id);
+  const sprite = sprites['hit-back'];
+  const { width, height } = fighterSpriteSize(loser.fighter.model, sprites.idle, sprite);
+  const lift = finaleEase(finaleBeat(time, .19, .43));
+  const shove = finaleEase(finaleBeat(time, .43, .56));
+  const struggle = finaleBeat(time, .55, .74);
+  const sink = finaleEase(finaleBeat(time, .70, .84));
+  const kick = Math.sin(struggle * Math.PI) * Math.sin(struggle * 5 * Math.PI);
+  const angle = -Math.PI * lift + kick * .13;
+  const entry = surface - height * .5 - 8;
+  const y = loser.y - height * .5;
+  const centerY = y + (entry - y) * lift - 62 * Math.sin(Math.PI * lift)
+    + height * (.78 * shove + .24 * sink) + 8 * shove + 10 * kick;
+  const centerX = loser.x + (x - loser.x) * lift + face * (22 * lift + 8 * kick);
+  const rim = finaleEase(finaleBeat(time, .30, .43));
+  const clipY = loser.y + 4 + (surface - loser.y - 4) * rim;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x - 340, surface - 340, 680, clipY - surface + 340);
+  ctx.clip();
+  ctx.translate(centerX, centerY);
+  ctx.scale(-face, 1);
+  ctx.rotate(angle);
+  ctx.drawImage(sprite, -width / 2, -height / 2, width, height);
+  ctx.restore();
+}
+
+function drawKosyakKeg(ctx, scene) {
+  const { winner, loser, face, time, floor } = scene;
+  const { barrel, push } = kegArt;
+  const center = scene.viewportLeft + scene.viewportWidth * .5;
+  const rise = finaleEase(finaleBeat(time, .06, .23));
+  const width = 218, height = 150;
+  const x = center + face * 143;
+  const top = floor - height * rise;
+  const surface = floor - height * .845;
+  const grab = finaleEase(finaleBeat(time, .16, .33));
+  const shove = finaleEase(finaleBeat(time, .33, .51));
+  const release = finaleEase(finaleBeat(time, .70, .86));
+  winner.x += face * (grab * 85 + shove * 72 - release * 108);
+  winner.pose = time < .15 ? 'idle' : time < .33 ? 'throw-grab' : 'keg-push';
+  if (time >= .78) winner.pose = time < .89 ? 'bottle-recover' : 'drink';
+  loser.x -= face * 30 * rise;
+  ellipse(ctx, '#080d0c77', winner.x, floor + 1, 71, 8);
+  if (rise) {
+    ellipse(ctx, '#080d0c8c', x, floor + 1, width * .51, 10);
+    ctx.drawImage(barrel, x - width / 2, top, width, height * rise);
+  }
+  if (time < .19) {
+    drawFinaleActor(ctx, loser, -face);
+  } else if (time < .84) {
+    drawKegGuest(ctx, loser, face, time, x, surface);
+  }
+  if (winner.pose === 'keg-push') {
+    const { width: w, height: h } = fighterSpriteSize(winner.fighter.model, fighterSprites.get('kosyak').idle, push);
+    ctx.save();
+    ctx.translate(winner.x, floor - 18 * (1 - shove));
+    ctx.scale(face, 1);
+    ctx.rotate(-.16 + .17 * shove);
+    ctx.drawImage(push, -w * .46, -h + 3, w, h);
+    ctx.restore();
+  } else drawFinaleActor(ctx, winner, face);
+  drawKegSplash(ctx, x, surface, time, .45, 1);
+  drawKegSplash(ctx, x, surface, time, .66, .72);
+  if (time > .48) {
+    const foam = finaleEase(finaleBeat(time, .48, .64));
+    const spill = finaleEase(finaleBeat(time, .49, .78));
+    for (const [offset, length] of [[-66, 34], [-48, 19], [34, 41], [62, 26]]) {
+      const drip = length * spill;
+      ellipse(ctx, '#eac488', x + offset, surface + 15 + drip * .5, 5, drip * .5 + 2);
+      ellipse(ctx, '#fff1cb', x + offset - 1, surface + 15 + drip * .5, 3, drip * .5 + 1);
+    }
+    for (let i = 0; i < 22; i++) {
+      const px = (i - 10.5) * 7.6;
+      const py = 14 * Math.sqrt(1 - (px / 92) ** 2);
+      const size = foam * (5 + i % 6);
+      ellipse(ctx, '#f4d492', x + px, surface + py, size, size * .72);
+      ellipse(ctx, '#fff1cb', x + px, surface + py - 2, size * .85, size * .6);
+    }
+  }
+  for (const [start, offset] of [[.78, -24], [.84, 17], [.9, -5]]) {
+    const bubble = finaleBeat(time, start, start + .09);
+    if (!bubble || bubble === 1) continue;
+    const radius = 3 + bubble * 8;
+    const y = surface - 30 * bubble;
+    ctx.save();
+    ctx.globalAlpha = 1 - bubble;
+    ellipse(ctx, '#f0d7a782', x + offset, y, radius, radius);
+    ellipse(ctx, '#fff9df', x + offset - radius * .36, y - radius * .4, 2, 1.6);
+    ctx.restore();
+  }
+}
+
+function drawKosyakBrutality(ctx, scene) {
+  const { winner, loser, time, floor } = scene;
+  winner.pose = time < .24 ? 'bottle-windup' : time < .42 ? 'bottle-swing' : 'point-shout';
+  if (time >= .30) throwFinaleLoser(scene, .30, .52, 110, 30);
+  drawFinaleDuel(ctx, scene);
+  const foam = finaleEase(finaleBeat(time, .50, .79));
+  if (!foam) return;
+  ellipse(ctx, '#ca7b21', loser.x, floor - 6, 90 * foam, 12);
+  for (let i = -4; i <= 4; i++) {
+    const height = foam * (54 - Math.abs(i) * 7);
+    ellipse(ctx, '#fff0c9', loser.x + i * 18 * foam, floor - height / 2, 17 * foam, height / 2);
+    ellipse(ctx, '#fff9e6', loser.x + i * 18 * foam, floor - height, 12 * foam, 8);
   }
 }
 

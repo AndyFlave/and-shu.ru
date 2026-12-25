@@ -133,8 +133,14 @@ function botThreats(actor, rival) {
   }
   for (const shot of projectiles) {
     if (shot.touched || shot.proneTarget || shot.owner===actor.index || (actor.x-shot.x)*shot.face<0) continue;
-    const eta=shot.move.visual==='katana' ? botKatanaContactTime(actor,shot) :
+    let eta=shot.move.visual==='katana' ? botKatanaContactTime(actor,shot) :
       Math.abs(actor.y-shot.y)>175 ? null : Math.max(0,(Math.abs(actor.x-shot.x)-actor.model.width-8)/shot.move.projectile);
+    if (shot.move.visual==='bass') {
+      if (shot.move.level==='high' && actor.crouch) continue;
+      const band=projectileContactBand(shot,shot.end,shot.y);
+      if (!hurtboxInBand(actor,band.left,band.right,band.top,band.bottom)) continue;
+      eta=Math.min(eta,Math.abs(shot.end-shot.x)/shot.move.projectile);
+    }
     const arrival=eta===null?null:eta+Math.max(0,shot.delay??0);
     if (arrival!==null && arrival<.62) threats.push({token:shot,eta:arrival,level:shot.move.level,projectile:true,kind:shot.move.visual??'projectile'});
   }
@@ -353,7 +359,7 @@ function readBotView(actor,rival,pilot,frame) {
   const gap=Math.abs(actor.x-rival.x);
   const ranging=rageActive(actor);
   const routes=(ranging && actor.rageMove.combos ? [...actor.model.combos,...actor.rageMove.combos] : actor.model.combos)
-    .filter(route=>combatComboAvailable(actor,route) && kosyakCanPay(actor,route.finish));
+    .filter(route=>combatComboAvailable(actor,route));
   const attacks=Object.fromEntries(botAttackKeys.flatMap(key=>{
     const move=attackMove(actor,key);
     return move ? [[key,move]] : [];
@@ -396,7 +402,7 @@ function readBotView(actor,rival,pilot,frame) {
     options:[],
     strike:actor.strike ? {token:actor.strike,depth:actor.strike.depth,damage:actor.strike.dealt,
       routes:actor.strike.routes.filter(route=>(ranging || !actor.rageMove?.combos?.includes(route)) &&
-        combatComboAvailable(actor,route) && kosyakCanPay(actor,route.finish)),
+        combatComboAvailable(actor,route)),
       blocked:isContactMove(actor.strike.move) && actor.strike.landed && rival.guardStun && actor.strike.contactResult==='Блок',
       blockedDive:actor.strike.move.swampDive && actor.strike.contactResult==='Блок',
       lowGuard:rival.crouch,
@@ -572,13 +578,13 @@ function readBotView(actor,rival,pilot,frame) {
   }
   for (const ability of actor.model.abilities) {
     if (ability.move.airOnly || wetAnchored && ability.move.swampDive || (ability.onlyAgainst && rival.model.id!==ability.onlyAgainst) ||
-        (actor.cooldowns.get(ability)??0)>combatTime || !kosyakCanPay(actor,ability.move) ||
+        (actor.cooldowns.get(ability)??0)>combatTime ||
         ability.move.staminaCost>actor.stamina || !potAbilityAvailable(actor,ability.move)) continue;
-    const move=edPrepareAbility(actor,ability.move);
+    const move=prepareAbility(actor,ability.move);
     const special={id:ability.name,family:'special',
       commandTime:(ability.input.length-1)*3*balanceStep,input:{keys:ability.input,spacing:3}};
     if(move.spawn==='potMemory'){
-      const vulnerable=(rival.drunk?.meter??0)>=28 || (rival.rageCharge??0)>=18 ||
+      const vulnerable=kosyakFury(rival) || (rival.rageCharge??0)>=18 ||
         rageActive(rival)||edTeaActive(rival)||potRageActive(rival);
       if(vulnerable&&!rivalAir&&!view.rivalGuard&&gap>=100&&gap<=potMemoryRange&&!threat){
         option(move,{...special,min:100,max:potMemoryRange,damage:0,value:28,ranged:true});
@@ -601,18 +607,21 @@ function readBotView(actor,rival,pilot,frame) {
       if (!edTeaActive(actor) && gap>=230 && (!threat || threat.eta>.48)) {
         option(move,{...special,min:230,max:900,damage:0,value:38,ranged:true,unblockable:true});
       }
-    } else if (move.spawn==='kosyakDrink') {
-      if (actor.drunk.meter<70 && gap>=240 && (!threat || threat.eta>.45)) {
-        option(move,{...special,min:240,max:900,damage:0,value:38,ranged:true,unblockable:true});
-      }
     } else if (move.spawn==='kosyakShout') {
       if (rival.strike?.move.provocation || rival.provocationUntil>combatTime || rival.model.provocativeCostume) {
         option(move,{...special,min:0,max:900,damage:0,value:35,ranged:true,unblockable:true});
       }
-    } else if (move.spawn==='kosyakPuddle') {
-      if (gap<220 && !rivalAir && !rival.downed) option(move,{...special,min:0,max:220,damage:4,value:12,ranged:true});
     } else if (move.spawn==='rage' && !ranging && actor.rageCharge>=move.damageThreshold) {
       option(move,{...special,rage:true,min:111,max:stageBounds.right-stageBounds.left});
+    } else if (move.spawn==='sanyaSmoke') {
+      if (!threat && !inSanyaSmoke(actor)) option(move,{...special,min:280,max:540,value:21});
+    } else if (move.spawn==='sanyaRewind') {
+      const mark=actor.sanyaMark;
+      if (mark?.until>combatTime && Math.abs(mark.x-rival.x)>gap+130) {
+        option(move,{...special,reposition:true,max:200,value:16});
+      } else if (!threat && !(mark?.until>combatTime)) {
+        option(move,{...special,min:300,max:540,value:7});
+      }
     } else if (move.spawn==='blink') {
       option(move,{...special,reposition:true,min:88,max:move.distance});
     } else if (move.spawn==='anchor') {
@@ -624,13 +633,13 @@ function readBotView(actor,rival,pilot,frame) {
         option(move,{...special,min:rivalReach+24,max:540,damage:0,unblockable:true,ranged:true,
           travelTime:wetAnchorArrival,value:rival.guard || rivalRecovery>.25 ? 28 : 18});
       }
-    } else if (move.spawn==='portal') {
+    } else if (move.spawn==='portal' || move.spawn==='kosyakGeyser') {
       const release=special.commandTime+move.startup;
       const mark=targetAt(special.commandTime).body.x;
       const eta=release+portalWarmup;
       const {mask}=targetAt(eta);
       if (hurtboxContact(mask,portalBounds(mark))) {
-        option(move,{...special,min:0,max:stageBounds.right-stageBounds.left,damage:portalHit.damage,
+        option(move,{...special,min:0,max:stageBounds.right-stageBounds.left,damage:move.spawn==='kosyakGeyser' ? beerGeyserHit.damage : portalHit.damage,
           ranged:true,level:'low',travelTime:portalWarmup,value:gap>320 ? 9 : 1});
       }
     } else if (move.spawn==='cloud') {
@@ -695,7 +704,8 @@ function readBotView(actor,rival,pilot,frame) {
       }
     } else if (move.projectile) {
       const range=move.projectileToEdge ? stageBounds.right-stageBounds.left : move.projectileRange??350;
-      option(move,{...special,min:112,max:range,ranged:true,damage:move.visual==='apple'?move.damage*3:move.damage,
+      const amplified=move.visual==='bass' && inSanyaSmoke(actor);
+      option(move,{...special,min:112,max:range,ranged:true,damage:move.visual==='apple'?move.damage*3:move.damage+(amplified?5:0),
         travelTime:Math.max(0,gap-45)/move.projectile});
     } else if (move.swampDive) {
       const opening=view.rivalCrouch || rivalRecovery>.18 || rival.stun>.14 ||
@@ -704,7 +714,9 @@ function readBotView(actor,rival,pilot,frame) {
         option(move,{...special,landingCommitment:true,value:0});
       }
     } else if (!move.spawn) {
-      option(move,{...special,value:move.edProneFollow&&view.rivalDown?18:move.launch||move.knockdown?4:0});
+      const charged=move.beerBurst && rival.beer>=beerBurstCost;
+      option(move,{...special,damage:move.damage+(charged?beerBurstDamage:0),
+        value:move.edProneFollow&&view.rivalDown?18:move.launch||move.knockdown?4:0});
     }
   }
   return view;

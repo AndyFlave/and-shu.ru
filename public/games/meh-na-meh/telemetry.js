@@ -1,7 +1,7 @@
 'use strict';
 
 const combatReportVersion = 1;
-const combatRevision = '2026-12-19-babality';
+const combatRevision = '2026-12-25-kosyak-sanya';
 const maxRecordedMatches = 40;
 const maxRoundContacts = 1000;
 const combatAttackLabels = {

@@ -6,38 +6,40 @@
   <meta name="theme-color" content="#101513">
   <title>Мех на мех — сямгинский файтинг</title>
   <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATElEQVR4nGN8fbqSgRTARJJqBqppMA+eYR48AyuXCatqBgaGk2szsHKZKHWSOV7jGSi1wZyQ8QwU2WBOhPEM5NtApPEMDAyMgy/xAQDPAScFC0WWOQAAAABJRU5ErkJggg==">
-  <link rel="stylesheet" href="style.css?v=20261223-2">
+  <link rel="stylesheet" href="style.css?v=20261225-7">
   <script defer src="fighters.js"></script>
   <script defer src="fighters/nikitos.js"></script>
   <script defer src="fighters/shushun.js"></script>
   <script defer src="fighters/katyukha.js"></script>
-  <script defer src="fighters/tanya.js"></script>
-  <script defer src="fighters/lyokha.js"></script>
-  <script defer src="fighters/sanya.js"></script>
-  <script defer src="fighters/kosyak.js"></script>
+  <script defer src="fighters/tanya.js?v=20261225-2"></script>
+  <script defer src="fighters/lyokha.js?v=20261225-2"></script>
+  <script defer src="fighters/sanya.js?v=20261225-6"></script>
+  <script defer src="fighters/kosyak.js?v=20261225-8"></script>
   <script defer src="fighters/eluardo.js"></script>
-  <script defer src="fighters/potekha.js"></script>
+  <script defer src="fighters/potekha.js?v=20261225-9"></script>
   <script defer src="image-loader.js"></script>
-  <script defer src="graphics.js?v=20261223-2"></script>
-  <script defer src="silhouette-data.js"></script>
+  <script defer src="graphics.js?v=20261225-7"></script>
+  <script defer src="silhouette-data.js?v=20261225-6"></script>
   <script defer src="silhouette.js"></script>
   <script defer src="finishers-extra.js"></script>
-  <script defer src="finishers.js"></script>
-  <script defer src="telemetry.js"></script>
-  <script defer src="kosyak-mechanics.js"></script>
+  <script defer src="finishers.js?v=20261225-8"></script>
+  <script defer src="telemetry.js?v=20261225-6"></script>
+  <script defer src="kosyak-mechanics.js?v=20261225-3"></script>
   <script defer src="eluardo-mechanics.js"></script>
-  <script defer src="potekha-mechanics.js"></script>
-  <script defer src="combat.js"></script>
+  <script defer src="potekha-mechanics.js?v=20261225-3"></script>
+  <script defer src="combat.js?v=20261225-9"></script>
   <script defer src="combat-clock.js"></script>
-  <script defer src="arena-camera.js"></script>
+  <script defer src="arena-camera.js?v=20261225-7"></script>
   <script defer src="selection.js?v=20261223-2"></script>
-  <script defer src="game.js?v=20261223-2"></script>
+  <script defer src="game.js?v=20261225-9"></script>
 </head>
 <body>
   <main class="cabinet">
     <section class="stage" aria-label="Арена">
-      <div class="arena-ambient" aria-hidden="true">
-        <div class="arena-tv"><div class="arena-tv-picture"></div></div>
+      <div class="arena-panorama" aria-hidden="true">
+        <div class="arena-ambient">
+          <div class="arena-tv"><div class="arena-tv-picture"></div></div>
+        </div>
       </div>
       <canvas id="arena" width="1100" height="510" aria-label="Игровое поле для двух бойцов"></canvas>
       <div class="hud">
@@ -112,13 +114,13 @@
         <div class="versus-pair">
           <article class="versus-player first" data-versus-player="0">
             <div class="versus-portrait"><img class="versus-portrait-hd" alt="" draggable="false" hidden><img class="versus-portrait-base" alt="" draggable="false"><span>1P</span></div>
-            <h3></h3><p class="versus-variant" hidden></p>
+            <h3></h3><p class="versus-subtitle" hidden></p>
             <p class="versus-lore"></p><blockquote></blockquote>
           </article>
           <strong class="versus-mark" aria-hidden="true">VS</strong>
           <article class="versus-player second" data-versus-player="1">
             <div class="versus-portrait"><img class="versus-portrait-hd" alt="" draggable="false" hidden><img class="versus-portrait-base" alt="" draggable="false"><span>2P</span></div>
-            <h3></h3><p class="versus-variant" hidden></p>
+            <h3></h3><p class="versus-subtitle" hidden></p>
             <p class="versus-lore"></p><blockquote></blockquote>
           </article>
         </div>

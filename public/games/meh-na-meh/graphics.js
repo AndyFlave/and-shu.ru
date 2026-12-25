@@ -92,7 +92,7 @@ const spritePoses = {
   'katana-swing': .4699, 'katana-raise': .4484, 'katana-chop': .4744, 'katana-cut': .4986,
   'prone-rest': .52, 'prone-compress': .52, 'prone-twist': .52, 'swamp-plant': .50, 'swamp-rebound': .50,
   anchor: .43, verdict: .38, scruff: .40, shoulder: .50, stone: .45, clipboard: .45,
-  blink: .50, microphone: .44,
+  blink: .50, microphone: .44, inhale: .50, exhale: .50,
   'bottle-windup': .50, 'bottle-swing': .37, 'bottle-recover': .50,
   'point-shout': .37, drink: .50, 'puddle-fall': .48, 'puddle-prone': .50,
   'bottle-rise': .42, 'hangover-hook': .42,
@@ -224,6 +224,10 @@ const edProps = Object.fromEntries(['bike', 'wood', 'apple', 'tea'].map(name => 
 function abilityPose(strike) {
   const pose = strike.move.pose;
   const phase = strikePhase(strike);
+  if (strike.move.spawn === 'sanyaSmoke') {
+    if (phase === 'startup') return 'inhale';
+    return strike.elapsed < strike.move.startup + .29 ? 'exhale' : 'idle';
+  }
   if (strike.move.potKick) return potKickPose(strike);
   if (pose === 'coach-slap') return phase === 'startup' ? 'coach-windup' : phase === 'active' ? 'coach-slap' : 'coach-recover';
   if (pose === 'taunt-back') return phase === 'startup' && strike.elapsed < strike.move.startup * .55 ? 'taunt-turn' : 'taunt-back';
@@ -421,7 +425,7 @@ function guardMotionPose(fighter) {
 
 function reactionMotionPose(fighter) {
   const { model, reaction } = fighter;
-  if (!model.reactionPivots || !fighter.hp || fighter.throwFrame || fighter.wetRitual || kosyakInPuddle(fighter)) return null;
+  if (!model.reactionPivots || !fighter.hp || fighter.throwFrame || fighter.wetRitual) return null;
   if (fighter.downed && grounded(fighter)) {
     if (fighter.proneLanding > 0 || fighter.downed > proneRiseWindow) return null;
     return fighter.downed > proneRiseWindow * .52 ? 'reaction-getup-seated' : 'reaction-getup-kneel';
@@ -480,8 +484,6 @@ function fighterFrame(fighter, staggerTime = null, sprites = fighterSprites.get(
   if (staggerTime !== null) pose = 'hit-back';
   else if (throwFrame) pose = sprites[throwFrame.pose]?.naturalWidth ? throwFrame.pose :
     (throwFrame.held ? 'hit-air' : 'throw-grab');
-  else if (kosyakInPuddle(fighter)) pose = 'puddle-prone';
-  else if (fighter.drunk?.mishapUntil && fighter.drunk.mishapUntil > combatTime && strike) pose = 'hit-back';
   else if (!strike && !fighter.stun && !fallen && fighter.forgotUntil && fighter.forgotUntil > combatTime) pose = 'tea-reveal';
   else if (fallen && reactionMotion) pose = reactionMotion;
   else if (fallen && proneRecoil < .18) pose = proneRecoil < .086 ? 'prone-compress' : 'prone-twist';
@@ -814,18 +816,34 @@ function drawFighter(ctx, fighter, mirror, staggerTime = null, handOnly = false,
     ctx.shadowColor = '#f9d984';
     ctx.shadowBlur = 17;
   }
-  else if (fighter.drunk?.meter >= drunkThreshold) {
+  else if (fighter.beer >= 60) {
     ctx.shadowColor = '#e6b15c';
     ctx.shadowBlur = 7;
   }
-  if (fighter.flash > 0 && !fighter.throwFrame && !fighter.guard && fighter.reaction?.kind !== 'guard') {
-    filters.push('brightness(' + (1 + .23 * clamp(fighter.flash / .12, 0, 1)) + ')');
-  }
   if (fighter.swampPoison) filters.push('sepia(.20)', 'saturate(1.12)');
-  if (fighter.hangoverUntil && fighter.hangoverUntil > combatTime) filters.push('blur(.8px)', 'saturate(.7)');
   if (mirror && fighter.index === 1) filters.push('hue-rotate(35deg)', 'saturate(.76)');
   if (filters.length) ctx.filter = filters.join(' ');
   ctx.drawImage(view.frame, view.drawX, view.drawY, view.width, view.height);
+  if (fighter.flash > 0 && !fighter.throwFrame && !fighter.guard && fighter.reaction?.kind !== 'guard') {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha *= .23 * clamp(fighter.flash / .12, 0, 1);
+    ctx.drawImage(view.frame, view.drawX, view.drawY, view.width, view.height);
+    ctx.restore();
+  }
+  if (view.pose === 'inhale' || view.pose === 'exhale') {
+    const inhaling = view.pose === 'inhale';
+    const x = view.drawX + view.width * (inhaling ? .69 : .595);
+    const y = view.drawY + view.height * (inhaling ? .155 : .212);
+    const glow = inhaling ? Math.sin(Math.PI * fighter.strike.elapsed / fighter.strike.move.startup) : .15;
+    ctx.save();
+    ctx.globalAlpha = .45 + .55 * glow;
+    ctx.shadowColor = '#ff5a14';
+    ctx.shadowBlur = 3 + 9 * glow;
+    ellipse(ctx, '#ffb339', x, y, 1.6 + glow, 1.6 + glow);
+    ctx.restore();
+  }
   if (fighter.strike && strikePhase(fighter.strike) === 'startup' &&
       ['wood-toss','apple-toss'].includes(fighter.strike.move.pose)) {
     const wood = fighter.strike.move.pose === 'wood-toss';
@@ -1161,6 +1179,20 @@ function drawPortal(ctx, portal) {
   const progress = open ? Math.max(0, 1 - (portal.age - portalWarmup) / .34) : portal.age / portalWarmup;
   const width = portal.radius * (.45 + progress * .55);
   ctx.globalAlpha = open ? Math.min(1, progress * 2) : .42 + progress * .4;
+  if (portal.hit?.beer) {
+    ellipse(ctx, '#fbbf4799', 0, -4, width + 7, 9);
+    ellipse(ctx, '#713a0a', 0, -4, width, 6);
+    if (!open) return;
+    const height = 96 * progress;
+    ellipse(ctx, '#ffb52e', 0, -height * .5, width * .7, height * .5);
+    ellipse(ctx, '#ffdf83', 0, -height * .5, width * .32, height * .5);
+    for (let i = -3; i <= 3; i++) {
+      const x = i * width / 4;
+      ellipse(ctx, '#fff3ce', x, -height + Math.abs(i) * 4, 11, 8);
+      ellipse(ctx, '#fff9dc', x * 1.6, -height - 22 * Math.sin(progress * Math.PI) + Math.abs(i) * 6, 3, 4);
+    }
+    return;
+  }
   ellipse(ctx, '#b88aff9c', 0, -4, width + 7, 9);
   ellipse(ctx, '#332444', 0, -4, width, 6);
   ctx.strokeStyle = '#dab6ff';
@@ -1202,20 +1234,160 @@ function drawRuleWave(ctx, shot) {
   ellipse(ctx, '#fff5ce', -17, 0, 29, 2.6);
 }
 
+const echoFrames = new WeakMap();
+
+function prepareEchoFrame(sprite, pose) {
+  if (echoFrames.has(sprite) || !sprite.naturalWidth) return;
+  const ghost = pose !== 'blink';
+  const padding = ghost ? 24 : 0;
+  const frame = document.createElement('canvas');
+  frame.width = sprite.naturalWidth + padding * 2;
+  frame.height = sprite.naturalHeight + padding * 2;
+  const ctx = frame.getContext('2d');
+  if (!ctx) return;
+  ctx.filter = ghost ? 'sepia(.9) saturate(1.7) brightness(1.3)' : 'brightness(1.7) sepia(.4) hue-rotate(155deg) saturate(1.6)';
+  if (ghost) {
+    ctx.shadowColor = '#fda052';
+    ctx.shadowBlur = 10;
+  }
+  ctx.drawImage(sprite, padding, padding);
+  echoFrames.set(sprite, { frame, padding });
+}
+
+function drawSanyaGhost(ctx, fighter, x, face, singing, opacity) {
+  const sprites = fighterSprites.get(fighter.model.id);
+  if (!sprites?.idle.naturalWidth) return;
+  const pose = singing ? 'cast' : 'idle';
+  const sprite = sprites[pose];
+  if (!sprite.naturalWidth) return;
+  const { width, height } = fighterSpriteSize(fighter.model, sprites.idle, sprite);
+  const echo = echoFrames.get(sprite);
+  const padX = echo ? echo.padding * width / sprite.naturalWidth : 0;
+  const padY = echo ? echo.padding * height / sprite.naturalHeight : 0;
+  ctx.save();
+  ctx.translate(x, floor);
+  ctx.scale(face, 1);
+  ctx.globalAlpha = opacity;
+  ctx.drawImage(echo?.frame ?? sprite, -width * spritePoses[pose] - padX, 3 - height - padY, width + 2 * padX, height + 2 * padY);
+  ctx.restore();
+}
+
+function drawSanyaSmoke(ctx, smoke, age, strength) {
+  ctx.save();
+  ctx.translate(smoke.x, floor);
+  ctx.scale(smoke.face, 1);
+  const originX = (smoke.mouth.x - smoke.x) * smoke.face;
+  const originY = smoke.mouth.y - floor;
+  const reach = Math.min(1, age * 2.8);
+  for (let i = 0; i < 17; i++) {
+    const t = i / 16;
+    const drift = Math.sin(i * 3.2 + age * 1.8);
+    const px = originX + reach * (drift * 38 - t * 106) + Math.sin(reach * Math.PI) * (18 + 46 * t);
+    const radius = 5 + reach * (33 + 15 * Math.cos(i * 2 + age));
+    const py = Math.min(-radius, originY + reach * (t * 142 - 25 * Math.sin(i * 1.8 + age)));
+    const plume = ctx.createRadialGradient(px, py, 1, px, py, radius);
+    plume.addColorStop(0, i % 2 ? '#f5e8b3a8' : '#679382cc');
+    plume.addColorStop(.4, '#a4b89d70');
+    plume.addColorStop(1, '#5d8a7000');
+    ctx.globalAlpha = strength * (.64 + .26 * drift);
+    ellipse(ctx, plume, px, py, radius, radius);
+  }
+  ctx.restore();
+}
+
+function drawSanyaBreath(ctx, smoke) {
+  const age = 5 - (smoke.until - combatTime);
+  if (age < 0 || age > .36) return;
+  ctx.save();
+  ctx.translate(smoke.mouth.x, smoke.mouth.y);
+  ctx.scale(smoke.face, 1);
+  const length = Math.min(64, age * 390);
+  for (let i = 0; i < 12; i++) {
+    const t = i / 11;
+    const x = t * length;
+    const y = t * (Math.sin(t * 8 - age * 19) * 8 - 7);
+    const radius = 3 + t * (9 + 5 * Math.cos(i * 3 + age * 12));
+    const wisp = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    wisp.addColorStop(0, '#eee7d9bb');
+    wisp.addColorStop(1, '#b9cbb800');
+    ctx.globalAlpha = (1 - age / .36) * (.8 - t * .35);
+    ellipse(ctx, wisp, x, y, radius, radius);
+  }
+  ctx.restore();
+}
+
+function drawSanyaStage(ctx, fighter) {
+  const { sanyaSmoke: smoke, sanyaMark: mark } = fighter;
+  if (smoke?.until > combatTime) {
+    const left = smoke.until - combatTime;
+    drawSanyaSmoke(ctx, smoke, 5 - left, Math.min(1, left));
+  }
+  if (mark?.until > combatTime) {
+    drawSanyaGhost(ctx, fighter, mark.x, mark.face, false, .65 * Math.min(1, (mark.until - combatTime) * 2));
+  }
+}
+
+function drawSoundPressure(ctx, reach, height, color, phase) {
+  const glow = ctx.createLinearGradient(-reach, 0, 0, 0);
+  glow.addColorStop(0, color + '00');
+  glow.addColorStop(.72, color + '70');
+  glow.addColorStop(1, '#fff4d7ec');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.moveTo(-reach, 0);
+  ctx.quadraticCurveTo(-reach * .3, -height * .22, -9, -height);
+  ctx.quadraticCurveTo(12, 0, -9, height);
+  ctx.quadraticCurveTo(-reach * .3, height * .22, -reach, 0);
+  ctx.fill();
+  for (let i = 0; i < 5; i++) {
+    const x = -i * reach * .14;
+    const h = height * (1 - i * .12);
+    ctx.lineWidth = i === 0 ? 2.8 : 1.4;
+    ctx.strokeStyle = i === 0 ? '#fffbe9' : color;
+    ctx.beginPath();
+    ctx.moveTo(x - 11, -h);
+    ctx.quadraticCurveTo(x + 13, Math.sin(phase + i) * 4, x - 11, h);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 15; i++) {
+    const t = (i * .71 + phase * .09) % 1;
+    const y = Math.sin(i * 4.1 + phase * .32) * height * (1 - t * .6);
+    shape(ctx, i % 2 ? '#ffe7b5' : color, [[-t * reach, y], [-t * reach - 11, y + 1], [-t * reach - 3, y - 2]]);
+  }
+}
+
 function drawStageFeedback(ctx, effect) {
   const progress = 1 - effect.life / .27;
   ctx.save();
   ctx.translate(effect.x, effect.y);
   ctx.scale(effect.face, 1);
-  ctx.lineWidth = 2.4;
-  ctx.strokeStyle = effect.color;
-  for (const delay of [0, .13, .25]) {
-    const arc = clamp((progress - delay) / (.65 - delay), 0, 1);
-    if (!arc) continue;
-    ctx.globalAlpha = (1 - progress) * (.93 - delay);
+  ctx.globalAlpha = Math.min(1, (1 - progress) * 2);
+  const reach = 20 + (effect.reach - 20) * Math.min(1, progress * 2.5);
+  ctx.rotate(Math.atan2(effect.targetY - effect.y, effect.reach));
+  ctx.translate(reach, 0);
+  drawSoundPressure(ctx, reach, 14 + reach * .32, effect.color, progress * 12);
+  ctx.restore();
+}
+
+function drawSanyaImpact(ctx, effect) {
+  const progress = 1 - effect.life / (effect.micSweep ? .27 : .24);
+  ctx.save();
+  ctx.translate(effect.x, effect.y);
+  ctx.scale(effect.face, 1);
+  ctx.globalAlpha = 1 - progress;
+  if (effect.micSweep) {
+    ctx.strokeStyle = '#ffdb99';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 9 + (effect.reach - 9) * arc, 8 + 36 * arc, 0, -.99, .99);
+    ctx.arc(-28, 1, 42, .94 - progress * 2.2, 1.72 - progress * 2.2);
     ctx.stroke();
+  }
+  for (let i = 0; i < 18; i++) {
+    const angle = i * 2.38;
+    const spread = (10 + 64 * progress) * (.6 + .4 * Math.sin(i * 9));
+    const x = Math.cos(angle) * spread;
+    const y = Math.sin(angle) * spread;
+    shape(ctx, i % 3 ? '#ffcc7f' : '#fff3d4', [[x,y], [x * 1.6,y * 1.6], [x + 2,y - 3]]);
   }
   ctx.restore();
 }
@@ -1230,11 +1402,11 @@ function drawBlinkEcho(ctx, effect) {
   ctx.translate(effect.x, effect.y);
   ctx.scale(effect.face, 1);
   ctx.globalAlpha = fade * .64;
-  ctx.filter = 'brightness(1.7) sepia(.4) hue-rotate(155deg) saturate(1.6)';
+  const frame = echoFrames.get(sprite)?.frame ?? sprite;
   for (let strip = 0; strip < 4; strip++) {
     const sourceHeight = sprite.naturalHeight / 4;
     const offset = (strip % 2 ? -1 : 1) * (1 - fade) * 18;
-    ctx.drawImage(sprite, 0, strip * sourceHeight, sprite.naturalWidth, sourceHeight,
+    ctx.drawImage(frame, 0, strip * sourceHeight, sprite.naturalWidth, sourceHeight,
       -width * spritePoses.blink + offset, -height + strip * height / 4, width, height / 4);
   }
   ctx.restore();
@@ -1265,12 +1437,6 @@ function drawHazard(ctx, hazard, clock, fighters) {
     ctx.scale(hazard.face, 1);
     ctx.rotate(.10);
     drawEdProp(ctx, 'bike', 0, -25, 152, .63);
-  } else if (hazard.type === 'beerPuddle') {
-    ctx.globalAlpha = Math.min(1, hazard.life / .6);
-    const radius = hazard.radius * Math.min(1, hazard.age / .18);
-    ellipse(ctx, '#6d401db5', 0, 0, radius, 10);
-    ellipse(ctx, '#b57837c7', 0, -2, radius * .86, 6);
-    for(let i=0;i<9;i++)ellipse(ctx,'#efc985bb',(i-4)*radius/5,Math.sin(i*1.7)*3,3+i%3,1.4);
   } else if (hazard.type === 'cloud') {
     ctx.globalAlpha = Math.min(1, hazard.life / .48);
     ellipse(ctx, '#a18f409b', 0, 0, hazard.radius, 8);
@@ -1446,11 +1612,13 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     if (fighter.strike?.wetAnchorAim) drawWetAnchorMark(ctx, fighter.strike.wetAnchorAim.origin);
     if (fighter.strike?.portalX !== undefined && !fighter.strike.landed) {
       ctx.save();
-      ellipse(ctx, '#b88aff68', fighter.strike.portalX, floor - 4, portalRadius, 4);
+      const color = fighter.strike.move.spawn === 'kosyakGeyser' ? '#ffcb6580' : '#b88aff68';
+      ellipse(ctx, color, fighter.strike.portalX, floor - 4, portalRadius, 4);
       ctx.restore();
     }
   }
   for (const hazard of hazards) drawHazard(ctx, hazard, clock, fighters);
+  for (const fighter of fighters) drawSanyaStage(ctx, fighter);
   for (const fighter of fighters) {
     if (fighter.wetRitual) continue;
     const height = floor - renderFlightY(fighter, renderFraction) - (fighter.throwFrame?.held ? fighter.throwFrame.offsetY ?? 0 : 0);
@@ -1479,6 +1647,7 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     ctx.save();
     ctx.translate(drawPositions[fighter.index] - fighter.x, renderFlightY(fighter, renderFraction) - fighter.y);
     drawFighter(ctx, fighter, mirror, finale && fighter.index !== finale.winner ? finale.elapsed : null, false, frames?.[fighter.index]);
+    if (fighter.sanyaSmoke) drawSanyaBreath(ctx, fighter.sanyaSmoke);
     if (mirror && fighter.hp) {
       ctx.fillStyle = fighter.index ? '#a1d9cf' : '#ebcb79';
       ctx.font = 'bold 12px monospace';
@@ -1499,7 +1668,10 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     if (fighter.strike?.move.visual === 'shag') drawShagArc(ctx, fighter);
   }
   for (const shot of projectiles) {
-    if (shot.delay > 0) continue;
+    if (shot.delay > 0) {
+      if (shot.echoX !== undefined) drawSanyaGhost(ctx, fighters[shot.owner], shot.echoX, shot.face, true, .86);
+      continue;
+    }
     ctx.save();
     ctx.translate(shot.x, shot.y);
     ctx.scale(shot.face, 1);
@@ -1510,6 +1682,18 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
       drawKatana(ctx);
     } else if (shot.move.visual === 'rule') {
       drawRuleWave(ctx, shot);
+    } else if (shot.move.visual === 'bass') {
+      const boosted = shot.move.launch;
+      const color = boosted ? '#acd8ad' : shot.color;
+      ctx.translate(0, ((shot.micY ?? shot.y) - shot.y) * Math.max(0, 1 - shot.elapsed * 7));
+      drawSoundPressure(ctx, Math.min(84, 32 + shot.elapsed * 240), boosted ? 34 : 24, color, shot.elapsed * 28);
+    } else if (shot.move.visual === 'beer') {
+      ellipse(ctx, '#ffb52e', -12, 2, 37, 15);
+      for (let i = 0; i < 5; i++) {
+        const wave = Math.sin(shot.elapsed * 24 + i);
+        ellipse(ctx, '#fff3ce', 13 - i * 10, -5 + wave * 3, 11, 9);
+        ellipse(ctx, '#ffe6a3', -45 - i * 7, wave * 12, 5 - i * .7, 3);
+      }
     } else if (shot.move.visual === 'wood' || shot.move.visual === 'apple') {
       ctx.rotate((shot.move.visual === 'wood' ? .9 : 6) * shot.elapsed);
       drawEdProp(ctx, shot.move.visual, 0, 0, shot.move.visual === 'wood' ? 55 : 22);
@@ -1521,6 +1705,14 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
     ctx.restore();
   }
   for (const effect of effects) {
+    if (effect.micSweep || effect.bassImpact) {
+      drawSanyaImpact(ctx, effect);
+      continue;
+    }
+    if (effect.smokeDraw) {
+      drawSanyaSmoke(ctx, effect.smokeDraw, 5, effect.life / .32);
+      continue;
+    }
     if (effect.potMemoryWave) {
       ctx.save();
       const progress=1-effect.life/.35;
@@ -1580,15 +1772,6 @@ function drawFight(ctx, viewport, floor, fighters, projectiles, hazards, effects
         ctx.translate(x, y);
         drawAnchor(ctx, { x, y, face, life, settled: true }, source, clock);
         ctx.restore();
-      }
-      continue;
-    }
-    if (effect.bottleShards) {
-      const progress = 1 - effect.life / .32;
-      ctx.globalAlpha = 1 - progress;
-      for (let i=0;i<10;i++) {
-        ctx.fillStyle = i%2 ? '#f5ccb1' : '#bad3b2';
-        ctx.fillRect(effect.x + (i-5)*22*progress, effect.y - Math.sin(Math.PI*progress)*(12+i*3), 4, 3);
       }
       continue;
     }
