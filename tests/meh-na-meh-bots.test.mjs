@@ -6,7 +6,7 @@ import { createContext, runInContext } from 'node:vm'
 const root = new URL('../games/meh-na-meh/bots/', import.meta.url)
 const context = createContext()
 for (const source of ['controller.js', 'tournament.js']) {
-  runInContext(readFileSync(new URL(source, root), 'utf8'), context, { filename: source })
+  runInContext(readFileSync(new URL(source, source === 'controller.js' ? new URL('../public/games/meh-na-meh/bots/', import.meta.url) : root), 'utf8'), context, { filename: source })
 }
 const createBot = runInContext('createFightingBot', context)
 const decide = runInContext('decideFightingBot', context)

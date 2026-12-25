@@ -1650,7 +1650,7 @@ test('the recovery pushbox grows over the existing prone interval without delayi
 
 test('a voluntary jump after hitstun discards the obsolete impact pose in simulation and bot projection', () => {
   const context = loadCombat()
-  const adapter = new URL('../games/meh-na-meh/bots/browser-adapter.js', import.meta.url)
+  const adapter = new URL('../public/games/meh-na-meh/bots/browser-adapter.js', import.meta.url)
   runInContext(`const balanceStep = 1/60;\n${readFileSync(adapter, 'utf8')}`, context)
   const result = runInContext(`
     const combatTime = 0;
@@ -2443,7 +2443,7 @@ test('resizing clamps the drop anchors, including the prone target and the last 
 
 test('the bot predicts the engine’s close reach and ignores a katana after its first contact', () => {
   const context = loadCombat()
-  const adapter = new URL('../games/meh-na-meh/bots/browser-adapter.js', import.meta.url)
+  const adapter = new URL('../public/games/meh-na-meh/bots/browser-adapter.js', import.meta.url)
   runInContext(`const balanceStep = 1/60;\n${readFileSync(adapter, 'utf8')}`, context)
   const result = runInContext(`
     const combatTime = 0;

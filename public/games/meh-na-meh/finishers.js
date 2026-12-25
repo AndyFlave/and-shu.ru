@@ -64,7 +64,8 @@ function drawFinaleActor(ctx, actor, face) {
   const scale = actor.scale ?? 1;
   ctx.scale(face * scale, scale);
   ctx.globalAlpha = actor.opacity;
-  if (actor.filter) ctx.filter = actor.filter;
+  if (actor.fighter.shadow) ctx.filter = "brightness(0)";
+  else if (actor.filter) ctx.filter = actor.filter;
   if (actor.turn) {
     ctx.translate(0, -height * .40);
     ctx.rotate(actor.turn);
@@ -361,6 +362,7 @@ function drawKegGuest(ctx, loser, face, time, x, surface) {
   ctx.translate(centerX, centerY);
   ctx.scale(-face, 1);
   ctx.rotate(angle);
+  if (loser.fighter.shadow) ctx.filter = "brightness(0)";
   ctx.drawImage(sprite, -width / 2, -height / 2, width, height);
   ctx.restore();
 }

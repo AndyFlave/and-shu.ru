@@ -502,8 +502,11 @@ function drawBabality(ctx,scene) {
     ctx.save();ctx.globalAlpha=appear;
     ellipse(ctx,'#080d0c77',loser.x,floor+1,width*.34,5);
     ctx.restore();
+    ctx.save();
+    if (loser.fighter.shadow) ctx.filter = 'brightness(0)';
     drawFinaleSprite(ctx,sprite,width,height,loser.x,floor-bounce,-face,
       babyFinaleAnchors[model.id][babyPhase],appear);
+    ctx.restore();
   }
   drawBabyMagic(ctx,loser.x,floor,finaleBeat(time,.19,.48),profile.color);
   if(time>.64&&time<.92){

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101513">
   <title>Мех на мех — сямгинский файтинг</title>
   <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATElEQVR4nGN8fbqSgRTARJJqBqppMA+eYR48AyuXCatqBgaGk2szsHKZKHWSOV7jGSi1wZyQ8QwU2WBOhPEM5NtApPEMDAyMgy/xAQDPAScFC0WWOQAAAABJRU5ErkJggg==">
-  <link rel="stylesheet" href="style.css?v=20261225-7">
+  <link rel="stylesheet" href="style.css?v=20261225-11">
   <script defer src="fighters.js"></script>
   <script defer src="fighters/nikitos.js"></script>
   <script defer src="fighters/shushun.js"></script>
@@ -18,11 +18,11 @@
   <script defer src="fighters/eluardo.js"></script>
   <script defer src="fighters/potekha.js?v=20261225-9"></script>
   <script defer src="image-loader.js"></script>
-  <script defer src="graphics.js?v=20261225-7"></script>
+  <script defer src="graphics.js?v=20261225-10"></script>
   <script defer src="silhouette-data.js?v=20261225-6"></script>
   <script defer src="silhouette.js"></script>
-  <script defer src="finishers-extra.js"></script>
-  <script defer src="finishers.js?v=20261225-8"></script>
+  <script defer src="finishers-extra.js?v=20261225-10"></script>
+  <script defer src="finishers.js?v=20261225-10"></script>
   <script defer src="telemetry.js?v=20261225-6"></script>
   <script defer src="kosyak-mechanics.js?v=20261225-3"></script>
   <script defer src="eluardo-mechanics.js"></script>
@@ -31,7 +31,8 @@
   <script defer src="combat-clock.js"></script>
   <script defer src="arena-camera.js?v=20261225-7"></script>
   <script defer src="selection.js?v=20261223-2"></script>
-  <script defer src="game.js?v=20261225-9"></script>
+  <script defer src="game.js?v=20261225-11"></script>
+  <script defer src="showcase.js?v=20261225-11"></script>
 </head>
 <body>
   <main class="cabinet">
@@ -74,7 +75,8 @@
           <h1 id="title">МЕХ <em>НА</em> МЕХ</h1>
           <p id="description">Двое на одном экране. Бой до двух побед.</p>
           <button type="button" class="primary" id="action">Выбрать бойцов</button>
-          <button type="button" class="secondary" id="change-fighters" hidden>Сменить бойцов</button>
+          <button type="button" class="secondary" id="showcase-start">Смотреть демо <kbd class="xbox-key" data-button="X">X</kbd></button>
+          <button type="button" class="secondary" id="change-fighters" hidden>Сменить бойцов <kbd class="xbox-key" data-button="B">B</kbd></button>
           <div class="shortcut"><kbd class="xbox-key" data-button="A">A</kbd> Xbox <span> / </span><kbd>Enter</kbd></div>
         </div>
       </div>

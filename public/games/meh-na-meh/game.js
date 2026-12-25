@@ -55,6 +55,7 @@ const previousPads = new Map();
 const element = id => document.getElementById(id);
 const view = {
   stage: canvas.parentElement, panorama: document.querySelector('.arena-panorama'), arenaName: element('arena-name'),
+  showcaseStart: element('showcase-start'),
   opening: element('opening'), skipOpening: element('opening-skip'),
   veil: element('veil'), subtitle: element('subtitle'), title: element('title'), description: element('description'),
   action: element('action'), cue: element('cue'), timer: element('timer'), round: element('round'), wash: element('round-wash'),
@@ -199,6 +200,7 @@ let audio;
 let muted = false;
 let needsSoundGesture = false;
 let showCollisionBoxes = false;
+let showcase = null;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const inArena = x => x >= arenaBounds.left && x <= arenaBounds.right;
@@ -337,6 +339,7 @@ function resetArena() {
 }
 
 function fighterPerk(fighter) {
+  if (fighter.shadow) return '';
   if (fighter.anchorBind) return fighter.anchorBind.pull > 0 ? 'Пойман нитями' : 'Гипноз';
   if (wetAnklesHeld(fighter)) return 'Ноги схвачены';
   if (potMemoryActive(fighter)) return 'Провал памяти';
@@ -373,8 +376,8 @@ function updateHud() {
   else view.timer.removeAttribute('aria-label');
   view.round.textContent = 'Раунд ' + roundNumber;
   for (const [index, fighter] of fighters.entries()) {
-    view.names[index].textContent = fighter.model.shortName ?? fighter.model.name;
-    view.names[index].title = fighter.model.name;
+    view.names[index].textContent = fighter.shadow ? "Тень" : fighter.model.shortName ?? fighter.model.name;
+    view.names[index].title = fighter.shadow ? "Тень" : fighter.model.name;
     const { maxHealth } = fighter;
     const hp = fighter.invulnerable ? maxHealth : fighter.hp;
     view.life[index].style.setProperty('--life', hp / maxHealth);
@@ -405,6 +408,7 @@ function overlay(subtitle, title, description, button) {
   view.description.textContent = description;
   view.action.textContent = button;
   rosterView.change.hidden = screen !== 'match';
+  view.showcaseStart.hidden = screen !== 'menu';
   view.veil.hidden = false;
 }
 
@@ -502,7 +506,7 @@ function showRoundResult(winner, champion, cause) {
   showCue(cause);
   roundResult = {
     elapsed: 0, settle: finale?.executing ? .29 : clamp(landingTime + .075, roundTiming.settle, .84), cause, summary,
-    title: champion ? winner.model.name + ' победил' : winner ? winner.model.name + ' берёт раунд' : 'Ничья'
+    title: champion ? 'Победа · ' + winner.model.name : winner ? winner.model.name + ' берёт раунд' : 'Ничья'
   };
   playSound(champion ? 'victory' : 'ko');
 }
@@ -703,6 +707,7 @@ function dismissOpening() {
 }
 
 function returnToMainMenu() {
+  showcase?.stop();
   rosterPreparation = null;
   if (versusMatch) releaseGameImage(versusMatch.background);
   versusMatch = null;
@@ -1837,13 +1842,22 @@ function frame(stamp) {
   const elapsed = lastFrame ? (stamp - lastFrame) / 1000 : 0;
   const dt = clamp(elapsed, 0, .04);
   lastFrame = stamp;
+  const hadBothPads = padSlots.every(index => index !== null);
   const pads = samplePads();
+  if (hadBothPads && padSlots.includes(null) && !showcase && activeFight() && !paused && !dialogOpen()) {
+    togglePause();
+    view.description.textContent = 'Геймпад отключён. Подключите его и нажмите A.';
+  }
   const gamepadMenu = pads.some(pad => pad.tap(xbox.menu) || (!view.veil.hidden && pad.tap(xbox.a)));
   const settingsShortcut = paused || screen === 'menu' || screen === 'roster';
   if (settings.shortcut.hidden === settingsShortcut) settings.shortcut.hidden = !settingsShortcut;
-  if (!dialogOpen() && !paused) advanceRoundFlow(dt);
+  if (!showcase && !dialogOpen() && !paused) advanceRoundFlow(dt);
   let combatAdvanced = false;
-  if (screen === 'versus') {
+  if (showcase) {
+    showcase.update(dt, pads);
+  } else if (screen === 'menu' && !dialogOpen() && pads.some(pad => pad.tap(xbox.x))) {
+    startShowcase();
+  } else if (screen === 'versus') {
     updateVersus(dt, pads);
   } else if (settings.dialog.open) {
     updateSettings(pads);
@@ -1869,6 +1883,7 @@ function frame(stamp) {
   else if (settingsShortcut && pads.some(pad => pad.tap(xbox.y))) openSettings();
   else if (screen === 'finish' || screen === 'fatality') updateFinish(dt, pads);
   else if (screen === 'roster') updateRoster(pads);
+  else if (screen === 'match' && !view.veil.hidden && pads.some(pad => pad.tap(xbox.b))) openRoster();
   else if (tappedKeys.has('Escape') && activeFight()) togglePause();
   else if (tappedKeys.has('Enter') || gamepadMenu) activate();
   else if (!paused && !document.hidden) {
@@ -1884,7 +1899,7 @@ function frame(stamp) {
   tappedKeys.clear();
   crouchedAttackKeys.clear();
   const arena = arenas[selectionScreen() ? rosterArena : arenaSlot];
-  const showBoxes = showCollisionBoxes && screen === 'fight';
+  const showBoxes = !showcase && showCollisionBoxes && screen === 'fight';
   if (collisionLegend.hidden === showBoxes) collisionLegend.hidden = !showBoxes;
   renderCombatMetrics(stamp);
   const renderFraction = combatAdvanced && screen === 'fight' && !showBoxes && !activeThrow && !hitStop
@@ -1898,6 +1913,7 @@ function frame(stamp) {
 }
 
 window.addEventListener('keydown', event => {
+  if (showcase && showcase.key(event)) return;
   if (event.code === 'F4' && !event.altKey && !event.metaKey && !event.ctrlKey) {
     event.preventDefault();
     if (!event.repeat) toggleCombatRecording();
@@ -1955,6 +1971,10 @@ function clearGameKeys() {
 }
 function suspendFight() {
   lastFrame = 0;
+  if (showcase) {
+    showcase.pause();
+    return;
+  }
   clearGameKeys();
   if (activeFight() && !paused) togglePause();
 }
