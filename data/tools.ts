@@ -1,3 +1,6 @@
+export const catalogName = 'Онлайн-инструменты'
+export const toolsBreadcrumbs = [{ label: 'Главная', to: '/' }, { label: 'Инструменты' }]
+
 export const toolCategories = {
   visualization: 'Визуализация',
   network: 'Сеть',

@@ -2,6 +2,7 @@
   <UModal
     v-model:open="openState"
     title="Ваши данные"
+    :ui="{ content: 'bg-white', overlay: 'bg-black/40', title: 'text-xl' }"
     description="Введите свою дату рождения и предполагаемую продолжительность жизни — виджет покажет вашу карту времени."
   >
     <template #body>
@@ -11,7 +12,7 @@
             v-model="form.dob"
             type="date"
             :max="todayIso"
-            class="date-input w-full cursor-pointer"
+            class="date-input w-full cursor-pointer" size="xl"
             @click="openDatePicker"
           />
         </UFormField>
@@ -23,6 +24,7 @@
             min="1"
             max="120"
             class="w-full"
+            size="xl"
           />
         </UFormField>
 
@@ -46,7 +48,7 @@
             variant="ghost"
             @click="openState = false"
           />
-          <UButton label="Применить" type="submit" :disabled="!canSubmit" />
+          <UButton label="Применить" size="lg" type="submit" :disabled="!canSubmit" />
         </div>
       </UForm>
     </template>
@@ -109,7 +111,9 @@ const canSubmit = computed<boolean>(() => {
 })
 
 const onSubmit = () => {
-  if (!canSubmit.value) return
+  if (!canSubmit.value) {
+    return
+  }
   birthDateIso.value = form.value.dob
   lifespanYears.value = form.value.lifespan
   save()

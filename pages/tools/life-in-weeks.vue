@@ -1,30 +1,24 @@
 <template>
-  <div
-    class="flex flex-col"
-    :style="{
-      minHeight: 'calc(100dvh - var(--ui-header-height))',
-    }"
-  >
-    <UContainer class="flex flex-1 flex-col py-6 sm:py-8">
-      <UBreadcrumb :items="breadcrumbs" class="mb-6" />
+  <div class="flex flex-col">
+    <UContainer class="flex flex-1 flex-col pt-9 pb-12">
+      <UBreadcrumb :items="breadcrumbs" class="mb-4" />
       <div
         class="grid flex-1 items-stretch gap-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-12"
       >
         <!-- ЛЕВАЯ КОЛОНКА: контент + статистика -->
-        <aside class="flex min-h-0 flex-col gap-6">
+        <aside class="flex min-h-0 flex-col gap-6 lg:max-w-[460px]">
           <header class="space-y-3">
-            <UBadge color="primary" variant="soft" label="Memento mori" size="md" />
             <h1
-              class="text-3xl font-semibold leading-[1.05] tracking-tight text-highlighted sm:text-4xl xl:text-5xl"
+              class="page-title"
             >
               Карта жизни в неделях
             </h1>
-            <p class="max-w-md text-sm leading-relaxed text-toned sm:text-base">
+            <p class="max-w-[460px] text-sm leading-relaxed text-toned sm:text-base">
               Каждая клетка — одна неделя. В одном ряду — 52 недели,
               что равно одному году жизни. Прошедшие недели подсвечены,
               текущая выделена отдельным цветом.
             </p>
-            <p class="max-w-md text-sm leading-relaxed text-muted">
+            <p class="max-w-[460px] text-sm leading-relaxed text-muted">
               Введите свою дату рождения — и получите свою личную карту времени.
             </p>
           </header>
@@ -32,10 +26,9 @@
           <div class="flex flex-wrap items-center gap-2">
             <UButton
               :label="isCustomized ? 'Изменить данные' : 'Построить свою карту времени'"
-              :icon="isCustomized ? 'i-lucide-pencil' : 'i-lucide-sparkles'"
               color="primary"
               size="lg"
-              class="shadow-sm transition hover:shadow-md"
+              class="min-h-12 w-full justify-center sm:w-auto"
               @click="settingsOpen = true"
             />
             <UButton
@@ -57,7 +50,7 @@
               <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
                 Впереди
               </p>
-              <p class="font-mono text-3xl font-bold leading-none text-success sm:text-4xl">
+              <p class="text-[26px] font-semibold text-success">
                 {{ metrics.remainingWeeks.toLocaleString('ru-RU') }}
                 <span class="ml-1 text-base font-medium text-toned">недель</span>
               </p>
@@ -73,7 +66,7 @@
                   <p class="text-[10px] font-medium uppercase tracking-wider text-muted">
                     Прожито
                   </p>
-                  <p class="font-mono text-2xl font-bold leading-none text-primary sm:text-3xl">
+                  <p class="text-xl font-semibold text-primary sm:text-3xl">
                     {{ metrics.livedPercent.toFixed(1) }}<span class="text-base font-medium">%</span>
                   </p>
                 </div>
@@ -81,14 +74,14 @@
                   <p class="text-[10px] font-medium uppercase tracking-wider text-muted">
                     Осталось
                   </p>
-                  <p class="font-mono text-2xl font-bold leading-none text-success sm:text-3xl">
+                  <p class="text-xl font-semibold text-success sm:text-3xl">
                     {{ metrics.remainingPercent.toFixed(1) }}<span class="text-base font-medium">%</span>
                   </p>
                 </div>
               </div>
 
               <div
-                class="h-2 w-full overflow-hidden rounded-full bg-elevated/80"
+                class="h-2 w-full overflow-hidden rounded-full bg-accented"
                 role="progressbar"
                 :aria-valuenow="metrics.livedPercent"
                 aria-valuemin="0"
@@ -96,7 +89,7 @@
                 :aria-label="`Прожито ${metrics.livedPercent.toFixed(1)}%`"
               >
                 <div
-                  class="h-full rounded-full bg-primary transition-[width] duration-500"
+                  class="h-full rounded-full bg-brand-500 transition-[width] duration-500"
                   :style="{ width: `${metrics.livedPercent}%` }"
                 />
               </div>
@@ -142,11 +135,6 @@
 </template>
 
 <script setup lang="ts">
-definePageMeta({
-  layout: 'default',
-  mainPadding: false,
-})
-
 const seoTitle = 'Жизнь в неделях — карта прожитых недель и memento mori'
 const seoDescription =
   'Карта жизни в неделях: введите дату рождения и увидите все прожитые и оставшиеся недели. Визуализация memento mori — простой способ почувствовать ценность времени.'
@@ -240,9 +228,15 @@ const detailRows = computed(() => [
 const remainingMottoText = computed<string>(() => {
   const w = metrics.value.remainingWeeks
   const d = metrics.value.remainingDays
-  if (w <= 0) return 'Цените каждый день — впереди важное.'
-  if (w < 100) return 'Каждая неделя — отдельная история.'
-  if (w < 1000) return `${fmt(w)} суббот и ${fmt(d)} закатов впереди.`
+  if (w <= 0) {
+    return 'Цените каждый день — впереди важное.'
+  }
+  if (w < 100) {
+    return 'Каждая неделя — отдельная история.'
+  }
+  if (w < 1000) {
+    return `${fmt(w)} суббот и ${fmt(d)} закатов впереди.`
+  }
   return `${fmt(d)} закатов впереди — столько же возможностей.`
 })
 </script>

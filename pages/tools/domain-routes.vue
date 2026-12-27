@@ -1,9 +1,9 @@
 <template>
-  <UContainer class="pt-5 pb-10 sm:pt-7 sm:pb-14">
+  <UContainer class="pt-9 pb-14">
     <UBreadcrumb :items="breadcrumbs" :ui="{ item: 'shrink-0 last:min-w-0 last:shrink' }" class="mb-4" />
 
-    <header class="mb-6 max-w-2xl space-y-2 sm:mb-8">
-      <h1 class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">
+    <header class="mb-8 max-w-[700px] space-y-3">
+      <h1 class="page-title">
         {{ pageTitle }}
       </h1>
       <p class="text-sm leading-relaxed text-toned sm:text-base">
@@ -11,13 +11,12 @@
       </p>
     </header>
 
-    <UCard class="ym-hide-content">
+    <UCard class="ym-hide-content bg-white">
       <form class="space-y-4" @submit.prevent="runLookup">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
           <UFormField label="Домен или URL" :error="domainError || undefined" class="min-w-0 flex-1">
             <UInput
               v-model="domain"
-              icon="i-lucide-globe"
               placeholder="instagram.com"
               size="lg"
               class="w-full"
@@ -27,15 +26,14 @@
               :maxlength="2048"
               :spellcheck="false"
               :disabled="loading"
-              :ui="{ base: 'ym-disable-keys' }"
+              :ui="{ base: 'ym-disable-keys min-h-12 bg-white' }"
             />
           </UFormField>
           <UButton
             type="submit"
-            icon="i-lucide-search"
             label="Проверить DNS"
             size="lg"
-            class="justify-center sm:mt-6 sm:self-start"
+            class="min-h-12 justify-center sm:mt-7 sm:w-[190px] sm:self-start"
             :loading="loading"
           />
         </div>
@@ -49,7 +47,7 @@
         />
 
         <details :open="extraError ? true : undefined">
-          <summary class="w-fit cursor-pointer text-sm font-medium text-toned hover:text-highlighted">
+          <summary class="w-fit cursor-pointer text-sm font-medium text-primary hover:underline">
             Дополнительные домены
           </summary>
           <UFormField
@@ -106,7 +104,7 @@
       />
 
       <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <UCard>
+        <UCard class="bg-white">
           <h3 class="mb-3 text-base font-semibold text-highlighted">DNS-записи</h3>
 
           <div class="divide-y divide-default">
@@ -155,7 +153,7 @@
           </div>
         </UCard>
 
-        <UCard id="keenetic-export" class="scroll-mt-24">
+        <UCard id="keenetic-export" class="scroll-mt-24 bg-white">
           <div class="space-y-4">
             <h3 class="text-base font-semibold text-highlighted">Маршруты Keenetic</h3>
             <p class="text-sm leading-relaxed text-toned">
@@ -203,7 +201,7 @@
     </section>
 
     <section aria-labelledby="domain-guide-title" class="mt-12 border-t border-default pt-7 sm:mt-16 sm:pt-9">
-      <h2 id="domain-guide-title" class="text-xl font-semibold tracking-tight text-highlighted sm:text-2xl">
+      <h2 id="domain-guide-title" class="text-xl font-semibold tracking-tight text-highlighted">
         Как узнать IP-адрес домена и настроить маршруты
       </h2>
       <div class="mt-5 grid gap-6 text-sm leading-relaxed text-toned md:grid-cols-2 md:gap-10">
@@ -262,16 +260,14 @@ import {
   type DomainLookup,
 } from '~/utils/domain-routes'
 
-definePageMeta({ mainPadding: false })
-
 const pageTitle = 'IP-адреса и маршруты домена'
 const pageDescription = 'Поиск IPv4 и IPv6 по домену, DNS-записи и экспорт статических маршрутов в .bat для Keenetic.'
 const { siteUrl } = useRuntimeConfig().public
 const pageUrl = `${siteUrl}/tools/domain-routes/`
 const breadcrumbs = [
   { label: 'Главная', to: '/' },
-  { label: 'Инструменты', to: '/tools/' },
-  { label: pageTitle },
+  { label: 'Инструменты', to: '/tools' },
+  { label: 'Маршруты домена' },
 ]
 
 useSeoMeta({
@@ -302,7 +298,9 @@ const gatewayError = computed(() => isKeeneticGateway(gateway.value) ? '' : 'В�
 const routeLines = computed(() => createKeeneticRoutes(ipv4Addresses.value, gateway.value))
 
 async function runLookup() {
-  if (loading.value) return
+  if (loading.value) {
+    return
+  }
 
   const host = normalizeHostname(domain.value)
   domainError.value = host ? '' : 'Введите домен или HTTP(S)-адрес, например instagram.com.'
@@ -310,7 +308,9 @@ async function runLookup() {
   const extra = extraTokens.map(normalizeHostname)
   const invalidIndex = extra.indexOf('')
   extraError.value = invalidIndex < 0 ? '' : `Проверьте адрес «${extraTokens[invalidIndex]}».`
-  if (domainError.value || extraError.value) return
+  if (domainError.value || extraError.value) {
+    return
+  }
 
   const hosts = collectLookupHosts(host, extra, showInstagramOption.value && includeInstagram.value)
   if (hosts.length > maxLookupHosts) {
@@ -330,7 +330,9 @@ async function runLookup() {
 }
 
 function downloadRoutes() {
-  if (!summary.value || !routeLines.value.length) return
+  if (!summary.value || !routeLines.value.length) {
+    return
+  }
 
   const file = new Blob([`${routeLines.value.join('\r\n')}\r\n`], { type: 'application/octet-stream' })
   const url = URL.createObjectURL(file)

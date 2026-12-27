@@ -3,6 +3,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2024-11-01',
   devtools: { enabled: true },
   modules: ['@nuxt/ui'],
+  ui: { fonts: false, colorMode: false },
 
   $development: {
     experimental: {
@@ -22,7 +23,7 @@ export default defineNuxtConfig({
   app: {
     head: {
       htmlAttrs: { lang: 'ru' },
-      title: 'Andrey Shushunov — Senior Frontend Developer | Personal website',
+      title: 'Андрей Шушунов — личный сайт, инструменты и игры',
       meta: [
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width,initial-scale=1' },
@@ -31,18 +32,18 @@ export default defineNuxtConfig({
         {
           name: 'description',
           content:
-            'Личный сайт Андрея Шушунова — Senior Frontend Developer из Тбилиси. Онлайн-инструменты, визуализации и продуктовые эксперименты.',
+            'Личный сайт Андрея Шушунова. Карта жизни в неделях, инструмент проверки DNS и маршрутов для Keenetic, браузерные игры.',
         },
-        { property: 'og:title', content: 'Andrey Shushunov — Senior Frontend Developer' },
+        { property: 'og:title', content: 'Андрей Шушунов — личный сайт' },
         {
           property: 'og:description',
           content:
-            'Личный сайт Андрея Шушунова — Senior Frontend Developer из Тбилиси.',
+            'Инструменты, визуализации и браузерные игры Андрея Шушунова.',
         },
         { property: 'og:type', content: 'website' },
         { property: 'og:url', content: 'https://and-shu.ru/' },
         { property: 'og:locale', content: 'ru_RU' },
-        { name: 'theme-color', content: '#0a0a0a' },
+        { name: 'theme-color', content: '#07101b' },
         { name: 'mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
@@ -65,10 +66,6 @@ export default defineNuxtConfig({
     },
   },
 
-  colorMode: {
-    preference: 'dark',
-    fallback: 'dark',
-  },
   icon: {
     serverBundle: {
       collections: ['lucide', 'simple-icons'],

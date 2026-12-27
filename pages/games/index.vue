@@ -1,30 +1,30 @@
 <template>
-  <UContainer class="pt-5 pb-8 sm:pt-7 sm:pb-12">
-    <UBreadcrumb :items="breadcrumbs" class="mb-3" />
+  <UContainer class="pt-9 pb-12">
+    <UBreadcrumb :items="breadcrumbs" class="mb-4" />
 
-    <h1 id="games-title" class="mb-4 text-2xl font-semibold tracking-tight text-highlighted sm:mb-6 sm:text-4xl">
+    <h1 id="games-title" class="page-title mb-6">
       Игры
     </h1>
 
-    <ul aria-labelledby="games-title" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <ul aria-labelledby="games-title" class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:gap-7">
       <li v-for="game in games" :key="game.path" class="min-w-0">
         <a
           :href="game.path"
           target="_blank"
           rel="noopener"
-          class="group flex h-full flex-col overflow-hidden rounded-xl border border-default bg-elevated/80 transition-colors hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          class="group flex h-full flex-col overflow-hidden rounded-xl border border-default bg-white transition-colors hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <img
             :src="game.cover.src"
             :width="game.cover.width"
             :height="game.cover.height"
             alt=""
-            class="aspect-video w-full object-cover"
+            class="aspect-[1.95] w-full object-cover"
           />
-          <div class="space-y-2 p-4 sm:p-5">
-            <h2 class="text-lg font-semibold tracking-tight text-highlighted">{{ game.name }}</h2>
+          <div class="flex flex-1 flex-col gap-2 p-5 md:min-h-[178px]">
+            <h2 class="text-xl font-semibold tracking-tight text-highlighted">{{ game.name }}</h2>
             <p class="text-sm leading-relaxed text-toned">{{ game.description }}</p>
-            <span class="inline-flex items-center gap-2 text-sm font-medium text-primary">
+            <span class="mt-auto inline-flex items-center gap-2 pt-6 text-[15px] font-semibold text-primary">
               Играть в новой вкладке
               <UIcon name="i-lucide-external-link" class="size-4" aria-hidden="true" />
             </span>
@@ -36,8 +36,6 @@
 </template>
 
 <script setup lang="ts">
-definePageMeta({ mainPadding: false })
-
 const breadcrumbs = [{ label: 'Главная', to: '/' }, { label: 'Игры' }]
 const games = [
   {

@@ -2,13 +2,13 @@
   <div class="flex h-full w-full flex-col gap-3">
     <!-- Легенда: pills, более выраженная -->
     <ul
-      class="flex shrink-0 flex-wrap items-center justify-center gap-2 text-xs lg:justify-end"
+      class="flex shrink-0 flex-wrap items-center justify-center gap-2 text-xs lg:justify-start"
       aria-label="Легенда"
     >
       <li
-        class="inline-flex items-center gap-2 rounded-full border border-default/70 bg-elevated/40 px-2.5 py-1"
+        class="inline-flex items-center gap-2 rounded-full border border-default/70 bg-white px-2.5 py-1"
       >
-        <span class="size-2.5 rounded-[2px] bg-primary" aria-hidden="true" />
+        <span class="size-2.5 rounded-[2px] bg-brand-500" aria-hidden="true" />
         <span class="text-toned">Прожитая неделя</span>
       </li>
       <li
@@ -18,16 +18,16 @@
         <span class="text-toned">Текущая</span>
       </li>
       <li
-        class="inline-flex items-center gap-2 rounded-full border border-default/70 bg-elevated/40 px-2.5 py-1"
+        class="inline-flex items-center gap-2 rounded-full border border-default/70 bg-white px-2.5 py-1"
       >
-        <span class="size-2.5 rounded-[2px] bg-white ring-1 ring-default" aria-hidden="true" />
+        <span class="size-2.5 rounded-[2px] bg-accented ring-1 ring-default" aria-hidden="true" />
         <span class="text-toned">Будущая</span>
       </li>
     </ul>
 
     <!-- Грид: ширина зафиксирована по breakpoint'у, ячейки квадратные.
          На мобиле центрируем, на lg+ прижимаем к правому краю колонки. -->
-    <div class="flex flex-1 items-start justify-center overflow-hidden lg:justify-end">
+    <div class="flex flex-1 items-start justify-center overflow-x-auto lg:justify-end">
       <div
         class="life-grid grid"
         :style="{
@@ -98,15 +98,23 @@ const rowsLen = computed(() => props.rows.length)
 const ageLabel = (rowIndex: number): number => rowIndex
 
 const showAgeLabel = (rowIndex: number): boolean => {
-  if (rowIndex === 0) return false
-  if (rowIndex === rowsLen.value - 1) return true
+  if (rowIndex === 0) {
+    return false
+  }
+  if (rowIndex === rowsLen.value - 1) {
+    return true
+  }
   return rowIndex % 4 === 0
 }
 
 const cellClass = (status: WeekStatus): string => {
-  if (status === 'past') return 'bg-primary hover:brightness-110'
-  if (status === 'current') return 'bg-success ring-1 ring-success/80 relative z-10'
-  return 'bg-white hover:bg-neutral-100'
+  if (status === 'past') {
+    return 'bg-brand-500 hover:brightness-110'
+  }
+  if (status === 'current') {
+    return 'bg-success ring-1 ring-success/80 relative z-10'
+  }
+  return 'bg-accented hover:bg-neutral-100'
 }
 
 const STATUS_LABELS: Record<WeekStatus, string> = {
