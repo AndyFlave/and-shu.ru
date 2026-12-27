@@ -1,25 +1,21 @@
 <template>
   <div class="flex flex-col">
-    <UContainer class="flex flex-1 flex-col pt-9 pb-12">
-      <UBreadcrumb :items="breadcrumbs" class="mb-4" />
+    <UContainer class="flex flex-1 flex-col pt-7 pb-12">
+      <UBreadcrumb :items="breadcrumbs" class="mb-6" />
       <div
-        class="grid flex-1 items-stretch gap-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-12"
+        class="grid flex-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_calc(438px+var(--sound-clearance))] lg:gap-16 xl:gap-20"
       >
         <!-- ЛЕВАЯ КОЛОНКА: контент + статистика -->
-        <aside class="flex min-h-0 flex-col gap-6 lg:max-w-[460px]">
+        <aside class="flex min-h-0 flex-col gap-6">
           <header class="space-y-3">
             <h1
               class="page-title"
             >
               Карта жизни в неделях
             </h1>
-            <p class="max-w-[460px] text-sm leading-relaxed text-toned sm:text-base">
-              Каждая клетка — одна неделя. В одном ряду — 52 недели,
-              что равно одному году жизни. Прошедшие недели подсвечены,
-              текущая выделена отдельным цветом.
-            </p>
-            <p class="max-w-[460px] text-sm leading-relaxed text-muted">
-              Введите свою дату рождения — и получите свою личную карту времени.
+            <p class="max-w-[48ch] text-sm leading-relaxed text-toned sm:text-base">
+              Каждая клетка — одна неделя жизни. В ряду 52 недели.
+              Укажите дату рождения и ожидаемую продолжительность жизни, чтобы построить свою карту.
             </p>
           </header>
 
@@ -28,7 +24,7 @@
               :label="isCustomized ? 'Изменить данные' : 'Построить свою карту времени'"
               color="primary"
               size="lg"
-              class="min-h-12 w-full justify-center sm:w-auto"
+              class="min-h-12 flex-1 justify-center sm:flex-none sm:px-5"
               @click="settingsOpen = true"
             />
             <UButton
@@ -44,17 +40,17 @@
           </div>
 
           <!-- СТАТИСТИКА -->
-          <section class="space-y-3 border-t border-default/60 pt-4">
+          <section class="space-y-5 border-t border-default/60 pt-5">
             <!-- Эмоциональный заголовок с акцентом на «осталось» -->
             <div class="space-y-1">
-              <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
+              <p class="text-sm text-muted">
                 Впереди
               </p>
               <p class="text-[26px] font-semibold text-success">
                 {{ metrics.remainingWeeks.toLocaleString('ru-RU') }}
                 <span class="ml-1 text-base font-medium text-toned">недель</span>
               </p>
-              <p class="text-xs text-muted">
+              <p class="text-sm text-muted">
                 {{ remainingMottoText }}
               </p>
             </div>
@@ -63,7 +59,7 @@
             <div class="space-y-2">
               <div class="flex items-end justify-between gap-3">
                 <div>
-                  <p class="text-[10px] font-medium uppercase tracking-wider text-muted">
+                  <p class="text-sm text-muted">
                     Прожито
                   </p>
                   <p class="text-xl font-semibold text-primary sm:text-3xl">
@@ -71,7 +67,7 @@
                   </p>
                 </div>
                 <div class="text-right">
-                  <p class="text-[10px] font-medium uppercase tracking-wider text-muted">
+                  <p class="text-sm text-muted">
                     Осталось
                   </p>
                   <p class="text-xl font-semibold text-success sm:text-3xl">
@@ -94,7 +90,7 @@
                 />
               </div>
 
-              <p class="text-right text-[11px] text-muted">
+              <p class="text-right text-xs text-muted">
                 Возраст
                 <span class="font-mono text-toned">{{ metrics.age }}</span>
                 /
@@ -103,23 +99,22 @@
             </div>
 
             <!-- Компактная таблица: прожито / осталось -->
-            <div class="overflow-hidden rounded-md border border-default/60 text-xs">
-              <div class="divide-y divide-default/60">
-                <div
-                  v-for="row in detailRows"
-                  :key="row.label"
-                  class="grid grid-cols-[auto_1fr_1fr] items-center"
-                >
-                  <div class="px-2.5 py-1 text-[11px] text-muted">{{ row.label }}</div>
-                  <div class="px-2.5 py-1 text-right font-mono text-primary">
-                    {{ row.lived }}
-                  </div>
-                  <div class="px-2.5 py-1 text-right font-mono text-success">
-                    {{ row.remaining }}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <table class="w-full text-right text-xs sm:text-sm" aria-label="Прожитое и оставшееся время">
+              <thead class="text-muted">
+                <tr>
+                  <th scope="col" class="pb-2 text-left font-medium">Период</th>
+                  <th scope="col" class="pb-2 font-medium">Прожито</th>
+                  <th scope="col" class="pb-2 font-medium">Осталось</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-default/60 border-t border-default">
+                <tr v-for="row in detailRows" :key="row.label">
+                  <th scope="row" class="py-2 text-left font-medium text-toned">{{ row.label }}</th>
+                  <td class="font-mono text-primary">{{ row.lived }}</td>
+                  <td class="font-mono text-success">{{ row.remaining }}</td>
+                </tr>
+              </tbody>
+            </table>
           </section>
         </aside>
 

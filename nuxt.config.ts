@@ -50,6 +50,9 @@ export default defineNuxtConfig({
         { name: 'apple-mobile-web-app-title', content: 'and-shu' },
       ],
       link: [
+        { rel: 'preload', as: 'font', type: 'font/woff2', href: '/orbit/cyrillic.woff2', crossorigin: 'anonymous' },
+        { rel: 'preload', as: 'font', type: 'font/woff2', href: '/orbit/latin.woff2', crossorigin: 'anonymous' },
+        { rel: 'stylesheet', href: '/orbit/fonts.css' },
         { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },
         { rel: 'icon', type: 'image/svg+xml', href: '/icon.svg' },
         { rel: 'apple-touch-icon', href: '/icon.svg' },

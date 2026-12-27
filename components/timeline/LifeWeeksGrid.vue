@@ -1,24 +1,23 @@
 <template>
   <div class="flex h-full w-full flex-col gap-3">
-    <!-- Легенда: pills, более выраженная -->
     <ul
-      class="flex shrink-0 flex-wrap items-center justify-center gap-2 text-xs lg:justify-start"
+      class="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs sm:gap-x-6 sm:text-sm lg:justify-start lg:pl-6"
       aria-label="Легенда"
     >
       <li
-        class="inline-flex items-center gap-2 rounded-full border border-default/70 bg-white px-2.5 py-1"
+        class="inline-flex items-center gap-2"
       >
         <span class="size-2.5 rounded-[2px] bg-brand-500" aria-hidden="true" />
-        <span class="text-toned">Прожитая неделя</span>
+        <span class="text-toned">Прожитая</span>
       </li>
       <li
-        class="inline-flex items-center gap-2 rounded-full border border-success/40 bg-success/10 px-2.5 py-1"
+        class="inline-flex items-center gap-2"
       >
         <span class="size-2.5 rounded-[2px] bg-success" aria-hidden="true" />
         <span class="text-toned">Текущая</span>
       </li>
       <li
-        class="inline-flex items-center gap-2 rounded-full border border-default/70 bg-white px-2.5 py-1"
+        class="inline-flex items-center gap-2"
       >
         <span class="size-2.5 rounded-[2px] bg-accented ring-1 ring-default" aria-hidden="true" />
         <span class="text-toned">Будущая</span>
@@ -27,7 +26,7 @@
 
     <!-- Грид: ширина зафиксирована по breakpoint'у, ячейки квадратные.
          На мобиле центрируем, на lg+ прижимаем к правому краю колонки. -->
-    <div class="flex flex-1 items-start justify-center overflow-x-auto lg:justify-end">
+    <div class="grid-wrapper flex flex-1 items-start justify-center lg:justify-end">
       <div
         class="life-grid grid"
         :style="{
@@ -43,7 +42,7 @@
           class="flex items-end justify-end pr-1.5 font-mono text-[10px] leading-none text-muted"
           aria-hidden="true"
         >
-          Years
+          Лет
         </div>
         <!-- Заголовочный ряд: пустые слоты для выравнивания -->
         <div
@@ -112,7 +111,7 @@ const cellClass = (status: WeekStatus): string => {
     return 'bg-brand-500 hover:brightness-110'
   }
   if (status === 'current') {
-    return 'bg-success ring-1 ring-success/80 relative z-10'
+    return 'bg-success ring-1 ring-inset ring-success/80'
   }
   return 'bg-accented hover:bg-neutral-100'
 }
@@ -135,19 +134,14 @@ const formatDate = (d: Date): string => dateFormatter.format(d)
 </script>
 
 <style scoped>
-/*
- * Фиксированный размер ячейки по breakpoint'у — виджет не «дышит» по ширине
- * при изменении высоты viewport. На каждом breakpoint ширина грида детерминирована:
- *   width  = label-col + 52 * cell
- *   height = label-col + 80 * cell
- *
- * При cell=7px и lifespan=80 высота грида ≈ 588px — помещается в стандартный
- * десктопный viewport (≥800px свободной высоты после header/footer/padding).
- */
-/* На мобиле — 4×4 с gap 1px (помещается в любой узкий viewport),
-   на sm+ — 6×6 с gap 2px (как в legacy). */
+.grid-wrapper {
+  container-type: inline-size;
+  margin-right: var(--sound-clearance);
+  padding-block-end: 6px;
+}
+
 .life-grid {
-  --cell: 4px;
+  --cell: min(4px, calc((100cqw - var(--label-col)) / 52 - 1px));
   --label-col: 20px;
   gap: 1px;
 }

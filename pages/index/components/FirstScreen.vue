@@ -12,109 +12,12 @@
         /></span>
       </a>
     </div>
-    <div class="foot">
-      <span class="tags">engineering · systems · products · craft · time</span>
-      <button
-        type="button"
-        class="sound"
-        :aria-pressed="playing"
-        :aria-label="soundLabel"
-        :title="soundLabel"
-        @click="toggleSound"
-      >
-        <UIcon
-          class="icon"
-          :name="playing ? 'i-lucide-volume-2' : 'i-lucide-volume-x'"
-          aria-hidden="true"
-        />
-      </button>
-    </div>
-    <audio
-      ref="music"
-      src="/orbit/Deep-Orbit.mp3"
-      preload="auto"
-      loop
-      @playing="playing = true"
-      @pause="playing = false"
-    />
+    <span class="tags">engineering · systems · products · craft · time</span>
   </section>
 </template>
 
 <script setup lang="ts">
   import OrbitSky from './OrbitSky.vue'
-
-  const music = ref<HTMLAudioElement>()
-  const playing = ref(false)
-  const soundLabel = computed(() =>
-    playing.value ? 'Выключить музыку' : 'Включить музыку'
-  )
-  let wantsMusic = true
-  let events: AbortController | undefined
-
-  function playMusic() {
-    const audio = music.value
-    if (!audio || !audio.paused || document.hidden) {
-      return
-    }
-    // Если браузер ограничивает автозапуск, повторяем попытку при первом действии.
-    audio.play().catch(() => {
-      playing.value = !audio.paused
-    })
-  }
-
-  function toggleSound() {
-    wantsMusic = !playing.value
-    if (wantsMusic) {
-      playMusic()
-    } else {
-      music.value?.pause()
-    }
-  }
-
-  function startOnInteraction(event: Event) {
-    if (event.target instanceof Element && event.target.closest('.sound')) {
-      return
-    }
-    if (event instanceof KeyboardEvent && event.key === 'Tab') {
-      return
-    }
-    if (wantsMusic) {
-      playMusic()
-    }
-  }
-
-  onMounted(() => {
-    const audio = music.value
-    if (!audio) {
-      return
-    }
-    audio.volume = 0.32
-    events = new AbortController()
-    const { signal } = events
-    for (const type of ['pointerdown', 'click', 'keydown']) {
-      document.addEventListener(type, startOnInteraction, {
-        capture: true,
-        signal,
-      })
-    }
-    document.addEventListener(
-      'visibilitychange',
-      () => {
-        if (document.hidden) {
-          audio.pause()
-        } else if (wantsMusic) {
-          playMusic()
-        }
-      },
-      { signal }
-    )
-    playMusic()
-  })
-
-  onBeforeUnmount(() => {
-    events?.abort()
-    music.value?.pause()
-  })
 </script>
 
 <style scoped>
@@ -128,11 +31,7 @@
     height: 100dvh;
     display: grid;
     grid-template-rows: auto 1fr auto;
-    padding: 0 6.1vw;
-  }
-  .foot {
-    display: flex;
-    align-items: center;
+    padding-inline: var(--page-gutter);
   }
   .intro {
     position: relative;
@@ -195,45 +94,33 @@
     transform: translateY(2px);
   }
 
-  .sound {
-    flex: none;
-    margin-left: auto;
-    width: 44px;
-    height: 44px;
-    display: grid;
-    place-items: center;
-    pointer-events: auto;
-    border-radius: 6px;
-    color: #e1f1ff;
-    transition: color 0.2s;
+  @media (prefers-reduced-motion: no-preference) {
+    .intro,
+    .tags {
+      animation: reveal-text 320ms ease-out;
+    }
+    .tags {
+      transition: translate 220ms ease-out;
+    }
   }
-  .sound[aria-pressed='false'] {
-    color: #aab7ca;
-  }
-  .sound:hover,
-  .sound:focus-visible {
-    color: white;
-  }
-  .sound .icon {
-    width: 20px;
-    height: 20px;
-  }
+
   @media (prefers-reduced-motion: reduce) {
     .cta,
-    .cta .arrow,
-    .sound {
+    .cta .arrow {
       transition: none;
     }
     .cta:hover svg {
       transform: none;
     }
   }
-  .foot {
-    gap: 12px;
-    padding-bottom: clamp(16px, 4.7dvh, 52px);
-    justify-content: space-between;
-  }
   .tags {
+    display: flex;
+    align-items: center;
+    margin-right: var(--sound-clearance);
+    min-height: 44px;
+    box-sizing: content-box;
+    padding-bottom: var(--orbit-bottom);
+    translate: 0 var(--orbit-shift);
     font:
       14px/1.5 'IBM Plex Mono',
       Consolas,
@@ -241,9 +128,6 @@
     color: #d8e4f0;
   }
   @media (max-width: 900px) {
-    .hero {
-      padding: 0 24px;
-    }
     .intro {
       align-self: start;
       margin: clamp(48px, 8dvh, 96px) 0 0;
@@ -263,9 +147,6 @@
       gap: 14px;
       padding: 0 16px;
     }
-    .foot {
-      padding-bottom: clamp(12px, 3dvh, 32px);
-    }
     .tags {
       font-size: clamp(10px, 2.9vw, 13px);
       letter-spacing: -0.01em;
@@ -278,9 +159,6 @@
     }
   }
   @media (max-height: 540px) and (orientation: landscape) {
-    .hero {
-      padding: 0 5vw;
-    }
     .intro {
       margin: 0;
       align-self: center;
@@ -292,8 +170,8 @@
       min-height: 40px;
       font-size: 14px;
     }
-    .foot {
-      padding-bottom: 6px;
+    .hero {
+      padding-bottom: max(6px, var(--cookie-space, 0px));
     }
     h1 {
       font-size: clamp(24px, 4vw, 36px);
@@ -314,9 +192,6 @@
     }
   }
   @media (max-height: 360px) and (orientation: landscape) {
-    .foot {
-      padding-bottom: 2px;
-    }
     h1 {
       font-size: clamp(22px, 4vw, 30px);
     }
@@ -349,19 +224,4 @@
     }
   }
 
-  @media (max-width: 1120px) {
-    .foot {
-      padding-bottom: max(3dvh, var(--cookie-space, 0px));
-    }
-  }
-  @media (max-height: 540px) and (orientation: landscape) {
-    .foot {
-      padding-bottom: max(6px, var(--cookie-space, 0px));
-    }
-    .sound {
-      position: absolute;
-      top: 4px;
-      right: 5vw;
-    }
-  }
 </style>
